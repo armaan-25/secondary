@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Save to Secondary</title>
+<style>
+  :root {
+    color-scheme:light dark;
+    --ink:light-dark(#202123,#ededee);
+    --muted:light-dark(#676970,#aaaab1);
+    --line:light-dark(#e7e7e9,#37373a);
+    --hover:light-dark(#f1f2f4,#333338);
+    --accent:light-dark(#285bb8,#9bbfff);
+    font:13px/1.45 system-ui,sans-serif;
+    color:var(--ink); background:light-dark(#fff,#202023);
+  }
+  * { box-sizing:border-box }
+  [hidden], #status:empty, #watching:empty { display:none }
+  body { width:310px; margin:0; padding:6px; font:inherit; overflow-wrap:anywhere }
+  svg { width:17px; height:17px; flex:none; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round }
+  .arrow { width:14px; color:var(--muted) }
+  button,select,input,textarea { font:inherit; color:inherit; background:transparent; border:0; border-radius:7px }
+  button,select { cursor:pointer }
+  button,.row { width:100%; display:flex; align-items:center; gap:10px; padding:8px 10px; text-align:left }
+  button:not(:disabled):hover,.row:hover { background:var(--hover) }
+  :focus-visible,.row:focus-within { outline:2px solid var(--accent); outline-offset:-2px }
+  button:disabled { cursor:default; opacity:.5 }
+  button span,.grow { flex:1 }
+  kbd { border:1px solid var(--line); padding:0 5px; border-radius:4px; color:var(--muted); font:12px system-ui }
+  #save,#back,#watch { font-weight:550 }
+  #details[aria-expanded=true] .arrow { transform:rotate(90deg) }
+  #fields,#options,#setup { padding:4px 10px 7px }
+  textarea,input,#folder,code { display:block; width:100%; background:var(--hover); padding:7px 9px; margin-bottom:5px }
+  textarea { resize:vertical; min-height:54px; max-height:104px }
+  ::placeholder { color:var(--muted) }
+  hr { border:0; border-top:1px solid var(--line); margin:5px 4px }
+  .row { position:relative }
+  .row select { position:absolute; inset:0; width:100%; height:100%; opacity:0 }
+  .grow { min-width:0 }
+  small,footer,p { color:var(--muted); font-size:12px }
+  p,footer,#status { margin:6px 10px }
+  footer { display:flex; align-items:center; gap:6px; font-size:11px }
+  #server { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  footer::before { content:""; width:6px; height:6px; flex:none; background:var(--muted); border-radius:50% }
+  footer.online::before { background:light-dark(#238459,#69cc9b) }
+  #audience { max-width:60%; text-align:right }
+  #quote,#stop,#choose,#watch { color:var(--accent) }
+  #quote { font-size:12px; padding:4px 0; width:auto }
+  #watch,#choose { justify-content:center; background:var(--hover) }
+  #status { color:var(--accent); font-size:12px }
+  #status.error,#stop { color:light-dark(#b43428,#ffaba0) }
+  h1 { font-size:14px; margin:4px 0 }
+  #setup p { margin:6px 0 }
+  code { user-select:all; font-size:12px }
+</style>
+<section id="setup" hidden>
+  <h1>Connect Secondary</h1>
+  <p>Run this in your Secondary checkout, then reopen the extension.</p>
+  <code id="command"></code>
+</section>
+<form id="editor" hidden>
+  <button id="save" type="submit">
+    <svg viewBox="0 0 24 24"><path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z"/></svg>
+    <span id="action">Save page</span><kbd aria-hidden="true">↵</kbd>
+  </button>
+  <button id="details" type="button" aria-expanded="false" aria-controls="fields">
+    <svg viewBox="0 0 24 24"><path d="M13 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-8M10 14l1-4 8-8 3 3-8 8z"/></svg>
+    <span>Add note or tags</span><svg class="arrow" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></svg>
+  </button>
+  <div id="fields" hidden>
+    <textarea id="note" rows="2" aria-label="Note" maxlength="4000" placeholder="Add a note…"></textarea>
+    <input id="tags" aria-label="Tags" placeholder="Tags, separated by commas" maxlength="500">
+    <button id="quote" type="button">Use selected text</button>
+  </div>
+</form>
+<button id="back" hidden><svg viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg>Auto-save bookmarks</button>
+<section id="destination" hidden>
+  <hr>
+  <label class="row">
+    <svg viewBox="0 0 24 24"><path d="M3 7V5a1 1 0 0 1 1-1h6l3 3h7a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 9h18"/></svg>
+    <span class="grow" id="spaceName"></span><small id="audience"></small>
+    <svg class="arrow" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>
+    <select id="space" aria-label="Save to" aria-describedby="audience"></select>
+  </label>
+</section>
+<button id="automatic" hidden>
+  <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 0 1 16-5l2 3m0-5v5h-5M21 13a9 9 0 0 1-16 5l-2-3m0 5v-5h5"/></svg>
+  <span>Auto-save bookmarks</span><small id="state"></small>
+  <svg class="arrow" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></svg>
+</button>
+<section id="folders" hidden>
+  <p id="watching"></p>
+  <button id="stop" hidden>Stop watching</button>
+  <div id="configure" hidden>
+    <p>Save the title and URL of new bookmarks in one folder. Existing links and subfolders stay private.</p>
+    <button id="choose">Allow folder access</button>
+    <div id="options" hidden>
+      <select id="folder" aria-label="Bookmarks folder"></select>
+      <input id="watchTag" aria-label="Shared folder tag" placeholder="Optional shared tag" maxlength="40">
+      <button id="watch">Watch folder</button>
+    </div>
+  </div>
+</section>
+<div id="status" role="status"></div>
+<hr>
+<footer><span id="server">Connecting…</span></footer>
+<script src="popup.js"></script>
+</html>

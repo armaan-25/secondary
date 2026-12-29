@@ -1,0 +1,33 @@
+{
+  "name": "@secondary/server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The space server: the only writer of shared spaces, for people over HTTP and their agents over MCP.",
+  "license": "MIT",
+  "scripts": {
+    "start": "node --import tsx src/main.ts",
+    "bench": "tsx bench/requests.ts",
+    "bench:baseline": "tsx bench/baseline.ts",
+    "eval": "tsx bench/eval.ts",
+    "test": "vitest run --maxWorkers=4",
+    "cf:dev": "WRANGLER_SEND_METRICS=false wrangler dev --local --ip 127.0.0.1 --persist-to .wrangler/state",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.1",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "@secondary/knowledge": "workspace:*",
+    "hono": "^4.13.8",
+    "tsx": "^4.23.13",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "wrangler": "4.177.0"
+  }
+}

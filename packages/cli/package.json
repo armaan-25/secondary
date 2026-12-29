@@ -1,0 +1,35 @@
+{
+  "name": "@secondary/cli",
+  "version": "1.0.0",
+  "description": "Terminal access to Secondary knowledge spaces and capture.",
+  "type": "module",
+  "files": ["dist"],
+  "bin": {
+    "secondary": "./dist/index.js"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "test": "vitest run --maxWorkers=4",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "pnpm build",
+    "pack:check": "node scripts/smoke-pack.mjs",
+    "smoke:pack": "pnpm build && node scripts/smoke-pack.mjs"
+  },
+  "devDependencies": {
+    "@secondary/knowledge": "workspace:*",
+    "@types/node": "catalog:",
+    "commander": "^15.0.0",
+    "hono": "^4.13.8",
+    "tsup": "^8.5.1",
+    "tsx": "^4.23.13",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "zod": "catalog:"
+  },
+  "private": true
+}

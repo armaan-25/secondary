@@ -1,0 +1,14 @@
+// The space server on Cloudflare Workers Free: one SQLite-backed Durable Object holds every space.
+// Set the admin token with `wrangler secret put ADMIN_TOKEN` (at least 24 characters), or for
+// `pnpm cf:dev` in a .dev.vars file next to this one.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "secondary-spaces",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [{ "name": "SPACE", "class_name": "SpaceServer" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SpaceServer"] }]
+}

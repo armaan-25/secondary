@@ -1,0 +1,15 @@
+{
+  "name": "@secondary/repo",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.27.0",
+  "engines": { "node": "24.x", "pnpm": "11.x" },
+  "scripts": {
+    "demo": "pnpm --silent --filter @secondary/cli build >/dev/null && scripts/try.sh",
+    "check": "bash .claude/checks.sh",
+    "check:release": "env -u NO_COLOR pnpm run check && pnpm --filter @secondary/cli pack:check && node scripts/smoke-cli.mjs --worker",
+    "typecheck": "pnpm -r run typecheck",
+    "test": "pnpm -r --if-present run test"
+  }
+}

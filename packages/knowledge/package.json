@@ -1,0 +1,26 @@
+{
+  "name": "@secondary/knowledge",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Knowledge entries with history, proposals, review and budgeted context selection. Pure functions shared by the CLI and the space server.",
+  "license": "MIT",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./model": "./src/model.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

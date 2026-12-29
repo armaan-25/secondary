@@ -1,0 +1,26 @@
+node_modules
+.turbo
+dist
+out
+*.tsbuildinfo
+.env*
+*.log
+coverage/
+.vitest/
+*.tgz
+.DS_Store
+.superpowers/
+
+# Third-party code kept for reference, not shipped
+/reference/
+
+# Private data never enters the repository
+.private-names
+/archive/
+research/
+*.secondary/
+*.sqlite*
+
+# Wrangler: local Durable Object state, and the local secrets file for `cf:dev`
+.wrangler/
+.dev.vars*
