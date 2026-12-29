@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import { acknowledge, exportDirectory, hiddenSources, organizeSource, post, report, visit } from "../collaboration";
 import { changeCapture, openCapture, stopLocal } from "../capture/state";
 import { boundSpace, findBinding } from "../binding";
+import { copyCommand } from "../config";
 import { copiedUpTo, setProject, syncCopy } from "../folder-sync";
 import { registerCopy, savedServers, savedTarget, selectServer } from "../space-config";
 import { clean } from "../render/cards";
@@ -15,10 +16,10 @@ import { parseInput } from "../render/input";
 import { personId, readOwner, serverDataDir } from "../serve";
 import { cloudflareDir } from "../cloudflare";
 import { createInvite, hostKeeps, serverBase, type SpaceTarget } from "../space-client";
-import { addSource, consentRoute, loadShared, renameSpace, renameTag, revokeToken, sendWrite, setMemberRole, stopRoute, tagSource, withdraw, withdrawRoute } from "./data";
-import { type Effect, hostingMenu, initial, type Launch, loaded, type Project, reduce, type State } from "./model";
+import { addSource, changedSpace, consentRoute, loadShared, localServer, renameSpace, renameTag, revokeToken, sendWrite, setMemberRole, type SharedSpace, stopRoute, tagSource, withdraw, withdrawRoute } from "./data";
+import { directoryAt, type Effect, hostingMenu, initial, type Launch, loaded, type Project, reduce, spaceAt, type State } from "./model";
 import { counted, screenStyle } from "./theme";
-import { frame, type Screen } from "./view";
+import { type Arrival, frame, type Screen } from "./view";
 
 /** Web links open in the browser. Nothing else is opened. */
 function openLink(url: string): void {
@@ -50,6 +51,11 @@ async function readProject(target: SpaceTarget): Promise<Project | null> {
 
 async function readAll(target: SpaceTarget) {
   const [shared, project] = await Promise.all([loadShared(target), readProject(target)]);
+  applyLocal(target, shared);
+  return { ...shared, project };
+}
+
+function applyLocal(target: SpaceTarget, shared: { me: string; spaces: SharedSpace[] }) {
   const hasRoutes = shared.spaces.some(space => space.routes.some(route => route.publisher === shared.me));
   const store = hasRoutes ? openCapture(target.url) : null;
   try {
@@ -61,7 +67,6 @@ async function readAll(target: SpaceTarget) {
       }
     }
   } finally { store?.close(); }
-  return { ...shared, project };
 }
 
 export async function browse(login: SpaceTarget | null, signal?: AbortSignal, notice?: string): Promise<Launch | undefined> {
@@ -77,7 +82,7 @@ export async function browse(login: SpaceTarget | null, signal?: AbortSignal, no
       ? [] : (await savedServers()).filter(url => url !== address);
     const server = {
       address: clean(address), alternatives, directory: clean(process.cwd()),
-      local: ["localhost", "127.0.0.1", "[::1]"].includes(login.url.hostname),
+      local: localServer(login),
       serving: Boolean(signal),
     };
     const next: State = { ...initial(first.me, first.spaces, first.tokens, first.project), server };
@@ -106,6 +111,8 @@ export async function browse(login: SpaceTarget | null, signal?: AbortSignal, no
   const SYNC_ON = "\x1b[?2026h";
   const SYNC_OFF = "\x1b[?2026l";
   let closed = false;
+  let arrival: Arrival | undefined;
+  let animation: NodeJS.Timeout | undefined;
 
   /** Changes that land together share one repaint: a paste arrives as one key per character. */
   let queued = false;
@@ -115,7 +122,7 @@ export async function browse(login: SpaceTarget | null, signal?: AbortSignal, no
     setImmediate(() => {
       queued = false;
       if (closed) return;
-      output.write(`${SYNC_ON}${theme.base}\x1b[H\x1b[2J${frame(state, screen(), theme, Date.now())}${SYNC_OFF}`);
+      output.write(`${SYNC_ON}${theme.base}\x1b[H\x1b[2J${frame(state, screen(), theme, Date.now(), arrival)}${SYNC_OFF}`);
     });
   };
 
@@ -244,10 +251,18 @@ export async function browse(login: SpaceTarget | null, signal?: AbortSignal, no
         return told(tagged.status === "unchanged" ? "The tags didn't change." : `${tagged.source.title || tagged.source.url} is tagged ${tags || "with nothing now"}.`);
       }
       case "invite": {
-        const { line, expiresAt } = await createInvite(target, { id: personId(effect.name), name: effect.name }, [effect.space]);
-        /** The line comes first and the rest stays short, so the whole line fits the band to be copied. */
-        const hours = Math.max(1, Math.round((Date.parse(expiresAt) - Date.now()) / 3_600_000));
-        return told(`${line}   for ${effect.name}, works once within ${counted(hours, "hour", "hours")}`);
+        const invite = await createInvite(target, { id: personId(effect.name), name: effect.name }, [effect.space]);
+        state = { ...state, status: "", invite: { ...invite, name: effect.name, space: effect.space } };
+        return;
+      }
+      case "copyInvite": {
+        const { invite } = state;
+        if (!invite) return;
+        const command = invite[effect.command];
+        const copied = copyCommand(command);
+        state = { ...state, invite: { ...invite, manual: copied ? undefined : command } };
+        return told(copied ? effect.command === "install" ? "Copied install and join command" : "Copied join command"
+          : "Clipboard unavailable. Copy this command manually.");
       }
       case "stopRoute": {
         const route = await stopRoute(target, effect.space, effect.route);
@@ -275,10 +290,50 @@ export async function browse(login: SpaceTarget | null, signal?: AbortSignal, no
     }
   };
 
+  const announce = (id: string, step = process.env.SECONDARY_MOTION === "off" || process.env.NO_COLOR ? 2 : 0) => {
+    clearTimeout(animation);
+    arrival = step < 3 ? { id, step } : undefined;
+    draw();
+    if (arrival) animation = setTimeout(() => announce(id, step + 1), [160, 240, 8000][step]);
+  };
+
+  // Only an idle local home screen follows the selected space. A keypress or
+  // server switch during the request invalidates its snapshot.
+  let checking = false;
+  let retryAt = 0;
+  const follow = async () => {
+    if (closed || checking || pending || !state.server?.local || state.cursor.at !== "directory" ||
+        state.ask || state.panel || state.invite || state.hosting || state.help || Date.now() < retryAt) return;
+    const before = state;
+    const space = spaceAt(before);
+    if (!space) return;
+    checking = true;
+    try {
+      const next = await changedSpace({ ...target, timeoutMs: 3000 }, space);
+      if (closed || pending || state !== before || !next) return;
+      applyLocal(target, { me: state.me, spaces: [next] });
+      state = loaded(state, { me: state.me, spaces: state.spaces.map(s => s === space ? next : s) });
+      const existing = new Set(space.sources.map(source => source.id));
+      const items = directoryAt(state)?.items ?? [];
+      for (let i = items.length - 1; i >= 0; i--) {
+        const item = items[i]!;
+        if (item.kind === "source" && !existing.has(item.source.id)) return announce(item.source.id);
+      }
+      draw();
+    } catch {
+      // A manual reload still reports the error. Avoid retrying a stopped server every second.
+      retryAt = Date.now() + 15_000;
+    } finally {
+      checking = false;
+    }
+  };
+  const updates = setInterval(follow, 1500);
   let finish: () => void = () => {};
   const done = () => {
     if (closed) return;
     closed = true;
+    clearInterval(updates);
+    clearTimeout(animation);
     signal?.removeEventListener("abort", done);
     input.off("data", onData);
     output.off("resize", draw);
@@ -296,18 +351,20 @@ export async function browse(login: SpaceTarget | null, signal?: AbortSignal, no
       if (event.type === "mouse" && event.action !== "wheelUp" && event.action !== "wheelDown") continue;
       const key = event.type === "key" ? event : { name: event.action === "wheelUp" ? "up" : "down" };
       if (changing && !(event.type === "key" && event.ctrl && event.name === "c")) continue;
+      clearTimeout(animation);
+      arrival = undefined;
       const next = reduce(state, key);
       state = next.state;
       if (next.effect) {
         const hosting = next.effect.type === "prepareHost" || next.effect.type === "launch" || next.effect.type === "loginCloudflare";
-        const exclusive = hosting || next.effect.type === "server" || next.effect.type === "project";
+        const exclusive = hosting || next.effect.type === "server" || next.effect.type === "project" || next.effect.type === "invite";
         if (exclusive && pending) {
           told("Wait for the current action to finish, then try again.");
           continue;
         }
         if (exclusive) {
           changing = true;
-          told(hosting ? "Checking setup…" : next.effect.type === "server" ? "Connecting…" : "Saving project…");
+          told(hosting ? "Checking setup…" : next.effect.type === "server" ? "Connecting…" : next.effect.type === "invite" ? "Creating invite…" : "Saving project…");
         }
         pending++;
         run(next.effect)

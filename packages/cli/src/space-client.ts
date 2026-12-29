@@ -2,6 +2,7 @@
 // HTTPS, or plain HTTP on this machine's loopback for tests and demos. Nothing else in the CLI
 // reaches the network.
 import { z } from "zod";
+import { shellWord } from "./config";
 import { clean } from "./render/cards";
 
 export class SpaceError extends Error {
@@ -92,12 +93,19 @@ export const serverBase = (url: URL) => `${url.origin}${url.pathname.replace(/\/
 const InvitedSchema = z.object({ code: z.string().regex(/^inv_[A-Za-z0-9_-]+$/), expiresAt: z.string() });
 
 /**
- * A one-time invite for a person to some spaces, as the line they run. Only the owner's token can
- * make one; the server refuses anyone else. `secondary invite` and `browse` both make it here.
+ * Both commands redeem the same one-time code. Only the installer receives it, never Git.
  */
-export async function createInvite(target: SpaceTarget, person: { id: string; name: string }, spaces: string[]): Promise<{ line: string; expiresAt: string }> {
+export async function createInvite(target: SpaceTarget, person: { id: string; name: string }, spaces: string[]) {
   const invited = InvitedSchema.parse(await spaceRequest(target, "POST", "v1/invites", { person, spaces }));
-  return { line: `secondary join ${serverBase(target.url)}#${invited.code}`, expiresAt: invited.expiresAt };
+  const raw = `${serverBase(target.url)}#${invited.code}`;
+  const arg = /^[\w./:#-]+$/.test(raw) ? raw : shellWord(raw);
+  const dir = "$HOME/.local/share/secondary-client";
+  return {
+    join: `secondary join ${arg}`,
+    install: `git clone --depth 1 https://github.com/armaan-25/secondary.git "${dir}" && "${dir}/scripts/install-cli.sh" --join ${arg}`,
+    local: LOOPBACK.has(target.url.hostname),
+    expiresAt: invited.expiresAt,
+  };
 }
 
 /** After a withdrawal on a host that keeps its own history, such as Cloudflare: what it keeps, which Secondary can't clear. */

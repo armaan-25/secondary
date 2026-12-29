@@ -138,6 +138,17 @@ const AddedSchema = z.object({ status: Text, source: SourceSchema });
 
 const at = (space: string, rest = "") => `v1/spaces/${encodeURIComponent(space)}${rest}`;
 
+export function localServer(target: SpaceTarget): boolean {
+  return ["localhost", "127.0.0.1", "[::1]"].includes(target.url.hostname);
+}
+
+/** One log row at most, even if the open directory is far behind. */
+export async function changedSpace(target: SpaceTarget, space: SharedSpace): Promise<SharedSpace | null> {
+  const path = at(space.name, `/log?since=${space.log.last}&limit=1`);
+  const { last } = LogSchema.parse(await spaceRequest(target, "GET", path));
+  return last === space.log.last ? null : loadSpace(target, space.name);
+}
+
 export async function setMemberRole(target: SpaceTarget, space: string, member: string, role: "viewer" | "editor") {
   await spaceRequest(target, "POST", at(space, "/members/" + encodeURIComponent(member)), { role });
 }
@@ -209,11 +220,14 @@ async function snapshot(target: SpaceTarget, name: string): Promise<z.infer<type
 
 export async function loadSpace(target: SpaceTarget, name: string, retry = true): Promise<SharedSpace> {
   try {
+    const changes = optional(() => recentLog(target, name), { changes: [], last: 0 });
+    // Local polling resumes from this log position. A write during the snapshot must still be visible on the next poll.
+    if (localServer(target)) await changes;
     const [all, tags, routes, log] = await Promise.all([
       snapshot(target, name),
       optional(async () => z.object({ tags: z.array(TagSchema) }).parse(await spaceRequest(target, "GET", at(name, "/tags"))).tags, []),
       optional(async () => z.object({ routes: z.array(RouteSchema) }).parse(await spaceRequest(target, "GET", at(name, "/routes"))).routes, []),
-      optional(() => recentLog(target, name), { changes: [], last: 0 }),
+      changes,
     ]);
     return { ...all, tags, routes, log };
   } catch (error) {

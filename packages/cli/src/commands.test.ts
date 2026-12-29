@@ -135,7 +135,7 @@ describe("registerCommands", () => {
     expect(commandAt(program, "search").options.map((option) => option.flags)).toEqual(["--space <name>", "--tag <tag>", "--at <change>"]);
     expect(commandAt(program, "log").options.map((option) => option.flags)).toEqual(["--space <name>", "--since <change>", "--limit <n>"]);
     expect(commandAt(program, "serve").options.map((option) => option.flags)).toEqual(["--data <dir>", "--port <n>", "--name <owner name>", "--space <name>", "--cloudflare", "--semantic-spaces <names>"]);
-    expect(commandAt(program, "invite").options.map((option) => option.flags)).toEqual(["--space <name>"]);
+    expect(commandAt(program, "invite").options.map((option) => option.flags)).toEqual(["--copy", "--space <name>"]);
     expect(commandAt(program, "join").options.map((option) => option.flags)).toEqual(["--agent <name>"]);
     expect(commandAt(program, "settings").options.map(option => option.flags)).toEqual([
       "--space <name>", "--from <kind:id>", "--tool <name>", "--save <mode>", "--domain <host>", "--apply",

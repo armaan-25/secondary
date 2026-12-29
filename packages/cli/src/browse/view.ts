@@ -140,7 +140,9 @@ function fileName(item: Item, width: number): string {
   return last ? `${last}  ·  ${host}` : name;
 }
 
-function directoryContents(state: State, width: number, height: number, theme: Theme): Span[][] {
+export type Arrival = { id: string; step: number };
+
+function directoryContents(state: State, width: number, height: number, theme: Theme, arrival?: Arrival): Span[][] {
   const dir = directoryAt(state);
   if (!dir) return [section("Settings", width, theme), [],
     [span("  ↗  ", theme.accent), span("Content")],
@@ -149,16 +151,35 @@ function directoryContents(state: State, width: number, height: number, theme: T
     [span("  ◉  ", theme.accent), span("Server settings")],
     [], [span("  ⏎  Open settings", theme.dim)]];
   if (!dir.items.length) return [[span("No items yet.", theme.dim)], [span("Open the directory and press a to add a link.", theme.dim)]];
-  const limit = Math.min(6, height);
-  const rows = dir.items.slice(0, limit).map(item => {
+  const saved = arrival && dir.items.find(item => item.kind === "source" && item.source.id === arrival.id);
+  const receipt: Span[][] = [];
+  if (saved?.kind === "source" && arrival) {
+    const source = saved.source;
+    const by = source.addedBy;
+    const message = by.kind === "person" && source.exchange?.find(line => line.kind === "explanation" && line.author === by.id);
+    const note = (message && message.text) || source.notes.find(n => n.by.kind === "person" && by.kind === "person" && n.by.id === by.id)?.text;
+    const green = theme.fg(SHARED_COLOR);
+    receipt.push([span("✓  Saved ", green), span("·  ", theme.dim), authorTag(source.addedBy, state.me, theme)]);
+    receipt.push(arrival.step >= 1 ? [fileIcon(saved, theme), span(fileName(saved, width - 3), theme.bold)] : []);
+    if (note) {
+      for (const line of wrap("“" + note + "”", width - 3, 2)) {
+        receipt.push(arrival.step >= 2 ? [span("│  ", green), span(line)] : []);
+      }
+    }
+    receipt.push([]);
+  }
+  const limit = Math.max(0, Math.min(6, height) - receipt.length);
+  const visible = dir.items.slice(0, limit + (saved ? 1 : 0)).filter(item => item !== saved).slice(0, limit);
+  const rows = visible.map(item => {
     const by = item.kind === "source" ? item.source.addedBy : item.kind === "entry" ? item.entry.current?.adoptedBy : undefined;
     const author = authorTag(by, state.me, theme);
     author.text = "  " + fit(author.text, 14).trimEnd();
     const icon = fileIcon(item, theme);
     return justify([icon, span(fileName(item, width - widthOf([icon, author]) - 1))], [author], width);
   });
-  if (dir.items.length > limit && height > limit) rows.push([span(`   +${dir.items.length - limit} more`, theme.dim)]);
-  return rows;
+  const more = dir.items.length - rows.length - (saved ? 1 : 0);
+  if (more > 0 && height > rows.length + receipt.length) rows.push([span(`   +${more} more`, theme.dim)]);
+  return [...receipt, ...rows];
 }
 
 function selectedLine(row: Span[], width: number, theme: Theme, keepIcon = false): Span[] {
@@ -210,7 +231,7 @@ function settingsLines(state: State, width: number, height: number, theme: Theme
   const lines: Span[][] = [];
   let at = 0;
   const group = (name: string) => {
-    if (height >= 14) lines.push([]);
+    if (lines.length && height >= 14) lines.push([]);
     lines.push(section(name, width, theme));
   };
   for (const row of treeRows(state)) {
@@ -222,22 +243,22 @@ function settingsLines(state: State, width: number, height: number, theme: Theme
       lines.push(justify([span(icon.padEnd(3), queued ? theme.fg(WAITING_COLOR) : theme.accent), marker(here, theme),
         span(label, row.at === "space" ? theme.bold : undefined)], right, width));
     };
+    if (row.at === "connect" || (row.at === "tokens" && !lines.length)) group("Global settings");
     if (row.at === "tokens") {
       option("◇", "Agent access & tokens", String(state.tokens?.filter(token => !token.revokedAt).length ?? 0));
       continue;
     }
     const space = state.spaces[row.space]!;
     if (row.at === "space") {
-      if (lines.length && height >= 14) lines.push([]);
+      if (!lines.length) group("Space settings");
+      else if (height >= 14) lines.push([]);
       option("◆", spaceLabel(space) + (state.project?.space === space.name ? "  here" : ""), space.browse ? space.browse.owner ? "owner" : "member" : "");
     } else if (row.at === "folder") {
-      if (row.folder === "sources") group("Content");
       if (row.folder === "routes") group("More");
       const queued = row.folder === "review" ? waiting(space) : row.folder === "routes" ? toConsent(space, state.me) : 0;
       const count = row.folder === "log" ? `latest ${space.log.last}` : itemsIn(space, row.folder).length;
       option(FOLDER_ICONS[row.folder], FOLDER_NAMES[row.folder], String(count), queued);
     } else {
-      if (row.at === "team") group("Team & setup");
       const detail = row.at === "team" ? String(space.browse?.people ?? "") : row.at === "connect" ? "MCP"
         : state.server ? state.server.local ? "local" : "remote" : "";
       option(...SETUP[row.at], detail);
@@ -350,7 +371,8 @@ function heading(state: State, width: number, theme: Theme): Span[] {
       add(cursor.collection ? "#" + cursor.collection : FOLDER_NAMES[cursor.folder]);
     } else if (cursor.at === "token") add("Your tokens");
     else if (cursor.at === "team" || cursor.at === "connect" || cursor.at === "server") add(SETUP[cursor.at][1]);
-    if (cursor.at !== "item" && cursor.at !== "token" && cursor.at !== "space") detail = space ? spaceLabel(space) : "";
+    if (cursor.at === "connect" || cursor.at === "server" || cursor.at === "tokens" || cursor.at === "token") detail = "Global";
+    else if (cursor.at === "team" || cursor.at === "folder") detail = space ? spaceLabel(space) : "";
   }
   if (state.filter && !state.ask) parts.push(span(`  “${state.filter}”`, theme.dim));
   const right: Span[] = [];
@@ -750,10 +772,36 @@ function hostingFrame(state: State, width: number, height: number, theme: Theme)
   return centerRows(rows.slice(-height), height).join("\r\n");
 }
 
+function inviteFrame(invite: NonNullable<State["invite"]>, status: string, width: number, height: number, theme: Theme, now: number): string {
+  const size = Math.min(58, width);
+  const pad = center(width, size);
+  const line = (value: string, tone = theme.dim) => pad + tone(fit(value, size));
+  const rows = [
+    pad + paint(fitSpans(section("Invite " + invite.name, size, theme), size)),
+    line(`${invite.space}  ·  One use  ·  Expires ${fullDate(invite.expiresAt, now)}`),
+    "",
+    line("c  Copy install and join command", theme.accent),
+    line("   First time · Git and Node 24 with npm"),
+    line("j  Copy join command", theme.accent),
+    line("   Already using Secondary"),
+    "",
+    ...wrap(invite.local ? "This computer only. For another device, invite from an HTTPS server." : "Send one command privately.", size, Infinity)
+      .map(s => line(s, invite.local ? theme.fg(WAITING_COLOR) : theme.dim)),
+  ];
+  if (status) rows.push(...wrap(status.trim(), size, Infinity).map(s => line(s, theme.bold)));
+  if (invite.manual) {
+    const command = wrap(invite.manual, width, Infinity);
+    rows.push(...(command.length + 3 <= height ? command : [line("Enlarge the terminal to see the full command.")]));
+  }
+  rows.push("", line(" esc  Done", theme.band));
+  return centerRows(rows.slice(-height), height).join("\r\n");
+}
+
 /** A single frame, including the footer. No redraws between input, resize and server events. */
-export function frame(state: State, screen: Screen, theme: Theme, now: number): string {
+export function frame(state: State, screen: Screen, theme: Theme, now: number, arrival?: Arrival): string {
   const width = Math.max(1, screen.width);
   const height = Math.max(1, screen.height);
+  if (state.invite) return inviteFrame(state.invite, state.status, width, height, theme, now);
   if (state.hosting) return hostingFrame(state, width, height, theme);
   const settings = ["space", "folder", "team", "server", "connect", "tokens", "token"].includes(state.cursor.at);
   const inner = Math.min(settings ? 114 : 136, width >= 40 ? width - 4 : width);
@@ -813,7 +861,7 @@ export function frame(state: State, screen: Screen, theme: Theme, now: number): 
     : cursor.at === "item" ? itemLines(state, cursor, listWidth, body, theme)
     : cursor.at === "token" ? tokenLines(state, cursor.index, listWidth, body, theme)
     : settingsLines(state, listWidth, body, theme);
-  const pane = !split ? [] : home ? directoryContents(state, previewWidth, body, theme)
+  const pane = !split ? [] : home ? directoryContents(state, previewWidth, body, theme, arrival)
     : shown.kind !== "none" ? previewLines(shown, state.me, previewWidth, theme, now, false, body) : [];
   const indent = home ? center(width, content) : pad;
   const rows = split ? panes(list, pane, content, body, theme, home ? 7 : 0) : list.map(row => line(row, listWidth));

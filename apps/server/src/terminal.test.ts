@@ -289,6 +289,15 @@ describe("secondary browse with only shared spaces", { timeout: 120_000 }, () =>
     expect(accepted.history.map((v) => v.adoptedBy)).toEqual([{ kind: "person", id: "ana" }]);
     expect((await call(ana, "GET", "/v1/spaces/garden/review")).items).toEqual([]);
     expect(existsSync(join(sandbox, "opened")), "browse never opened anything, and never tried to start the app").toBe(false);
+
+    // No keypress between the initial listing and Ben's save arriving.
+    const watching = revisit();
+    await watching.until(/› garden/);
+    await call(ben, "POST", "/v1/spaces/garden/sources", { url: "https://example.org/mint", title: "Mint guide", note: "Use a separate pot" });
+    await watching.until(/Saved .*ben/);
+    await watching.until(/Mint guide/);
+    await watching.until(/Use a separate pot/);
+    await watching.quit();
   });
 
   it("offers hosting on a bare launch when the saved server is offline", async () => {
@@ -336,6 +345,25 @@ describe("secondary browse with only shared spaces", { timeout: 120_000 }, () =>
     await ui.until(/Capture routes/);
     await ui.until(/Agent access & tokens/);
     ui.type("t");
+    await ui.until(/ana +you · owner/);
+    const copied = join(sandbox, "clipboard");
+    for (const tool of ["pbcopy", "wl-copy"]) {
+      writeFileSync(join(sandbox, "bin", tool), `#!/bin/sh\ncat > "${copied}"\n`, { mode: 0o755 });
+    }
+    ui.type("iBen\r");
+    await ui.until(/Invite Ben/);
+    await ui.until(/This computer only/);
+    ui.type("c");
+    await ui.until(/Copied install and join command/);
+    const install = readFileSync(copied, "utf8");
+    expect(install).toContain("git clone --depth 1");
+    ui.type("j");
+    await ui.until(/Copied join command/);
+    const short = readFileSync(copied, "utf8");
+    expect(short.startsWith("secondary join " + address + "#inv_")).toBe(true);
+    expect(install.endsWith("--join " + short.slice("secondary join ".length))).toBe(true);
+    expect(ui.screen()).not.toContain("#inv_");
+    ui.type("\x1b");
     await ui.until(/ana +you · owner/);
     ui.type("c");
     await ui.until(/secondary connect codex --apply/);

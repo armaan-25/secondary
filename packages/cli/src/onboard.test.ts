@@ -104,11 +104,14 @@ describe("settings and status", () => {
 });
 
 describe("invite and join", () => {
-  it("gives the owner one line to send, and joining saves the tokens without printing any", async () => {
+  it("offers two commands for one invite, and joining saves the tokens without printing any", async () => {
     const invited = await secondary(["invite", "Ben", "Ito", "--space", "garden"], { as: ana });
-    const [line, when] = invited.trim().split("\n");
+    const line = invited.trim().split("\n").at(-1)!;
     expect(line).toMatch(/^secondary join http:\/\/127\.0\.0\.1:1#inv_[A-Za-z0-9_-]{32}$/);
-    expect(when).toMatch(/^Send that line to Ben Ito\. It works once, until \d{4}-\d\d-\d\d \d\d:\d\d, for garden\.$/);
+    expect(invited).toMatch(/^Ben Ito · garden · one use until \d{4}-\d\d-\d\d \d\d:\d\d/);
+    expect(invited).toContain("This computer only");
+    expect(invited).toContain("Already installed");
+    expect(invited).toContain('scripts/install-cli.sh" --join ' + line.slice("secondary join ".length));
     expect(server.requests).toContain("POST /v1/invites");
 
     const joined = await secondary(["join", (line ?? "").replace(/^secondary join /, ""), "--agent", "claude-code", "--agent", "codex"]);
@@ -129,15 +132,29 @@ describe("invite and join", () => {
     await expect(secondary(["join", line ?? ""])).rejects.toMatchObject({ code: "invalid_invite", status: 403 });
   });
 
+  it("falls back to the same private commands without minting another invite when no clipboard is available", async () => {
+    vi.stubEnv("PATH", home);
+    const text = await secondary(["invite", "Ben", "--space", "garden", "--copy"], { as: { ...ana, url: "https://spaces.example.com" } });
+    expect(text).toContain("Clipboard unavailable");
+    expect(text).toContain("Share privately");
+    expect(text).not.toContain("This computer only");
+    expect(text).toContain("secondary join https://spaces.example.com#inv_");
+    expect(text).toContain("git clone --depth 1 https://github.com/armaan-25/secondary.git");
+    expect(server.requests).toEqual(["POST /v1/invites"]);
+    expect(text).not.toContain(ana.token);
+  });
+
   it("asks for claude-code's token unless agents are named, and sends no Authorization header", async () => {
-    const line = (await secondary(["invite", "ben", "--space", "garden"], { as: ana })).split("\n")[0] ?? "";
+    const { join: line, install, local } = data(await secondary(["invite", "ben", "--space", "garden"], { as: ana, human: false }));
+    expect(local).toBe(true);
+    expect(install).toContain("--join " + String(line).split(" ").at(-1));
     const seen: (string | null)[] = [];
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
       const request = new Request(input, init);
       seen.push(request.headers.get("authorization"));
       return server.fetch(request);
     });
-    const joined = data(await secondary(["join", line], { human: false }));
+    const joined = data(await secondary(["join", String(line)], { human: false }));
     expect(seen).toEqual([null]);
     expect(joined).toMatchObject({ person: { id: "ben" }, spaces: ["garden"], agents: [{ agent: "claude-code", connect: "claude mcp add secondary -- secondary mcp --remote --agent claude-code" }] });
     expect(JSON.stringify(joined)).not.toMatch(/sec_/);
@@ -146,7 +163,7 @@ describe("invite and join", () => {
   it("keeps agent tokens for the same server and drops another server's", async () => {
     mkdirSync(join(home, "config"), { recursive: true });
     writeFileSync(spaceConfigPath(), JSON.stringify({ url: "https://elsewhere.example.com/", token: "old", agents: { codex: "old-agent" } }));
-    const line = (await secondary(["invite", "ben", "--space", "garden"], { as: ana })).split("\n")[0] ?? "";
+    const line = (await secondary(["invite", "ben", "--space", "garden"], { as: ana })).trim().split("\n").at(-1)!;
     await secondary(["join", line]);
     expect(JSON.parse(readFileSync(spaceConfigPath(), "utf8"))).toMatchObject({ url: `${SERVER}/`, agents: { "claude-code": expect.stringMatching(TOKEN) } });
     expect(JSON.parse(readFileSync(spaceConfigPath(), "utf8")).agents.codex).toBeUndefined();

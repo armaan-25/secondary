@@ -5,6 +5,7 @@
 // here is tested as a plain function call.
 import { normalizeTag } from "@secondary/knowledge";
 import type { HookClient } from "../hooks";
+import type { createInvite } from "../space-client";
 import type { Contribution, Report, ReportOptions } from "../collaboration";
 import { typedText } from "../add";
 import { domain } from "../render/cards";
@@ -96,6 +97,7 @@ export interface State {
   spaces: SharedSpace[];
   directories: Directory[];
   server?: Server;
+  invite?: Awaited<ReturnType<typeof createInvite>> & { name: string; space: string; manual?: string };
   hosting?: Hosting;
   client?: HookClient;
   help: boolean;
@@ -136,6 +138,7 @@ export type Effect =
   | { type: "renameTag"; space: string; from: string; to: string }
   | { type: "renameSpace"; space: string; title: string }
   | { type: "invite"; space: string; name: string }
+  | { type: "copyInvite"; command: "install" | "join" }
   | { type: "consent"; space: string; route: string; version: number }
   | { type: "stopRoute"; space: string; route: string }
   | { type: "withdrawRoute"; space: string; route: string }
@@ -374,9 +377,11 @@ export function treeRows(state: State): TreeRow[] {
         if (!state.more && (folder === "entries" || folder === "review" || folder === "routes")) continue;
         rows.push({ at: "folder", space: i, folder });
       }
-      rows.push({ at: "team", space: i }, { at: "connect", space: i }, { at: "server", space: i });
+      rows.push({ at: "team", space: i });
     }
   });
+  // Global tools keep the selected space for project defaults and the return path.
+  if (rows.some(row => row.at === "team")) rows.push({ at: "connect", space: open }, { at: "server", space: open });
   if (state.tokens && (state.more || !state.spaces.length)) rows.push({ at: "tokens" });
   return rows;
 }
@@ -838,6 +843,11 @@ function hostingKey(state: State, form: Hosting, key: Key): Step {
 
 export function reduce(state: State, key: Key): Step {
   if (key.ctrl && key.name === "c") return { state, effect: { type: "quit" } };
+  if (state.invite) {
+    if (key.name === "escape" || key.name === "q" || key.name === "return") return stay({ ...state, invite: undefined, status: "" });
+    if (key.name === "c" || key.name === "j") return { state, effect: { type: "copyInvite", command: key.name === "c" ? "install" : "join" } };
+    return stay(state);
+  }
   if (state.hosting) return hostingKey(state, state.hosting, key);
   if (state.ask) return answer(state, state.ask, key);
   if (state.panel) return panelKey(state, state.panel, key);

@@ -6,38 +6,52 @@ Secondary is a shared library for people and their agents. Save a link once. Fin
 
 One CLI handles capture and browsing. One server owns the space, on your machine or in your Cloudflare account. Agents connect through MCP. Other clients use the HTTP API. Conversation capture requires setup and consent.
 
-[Run locally](#run-your-own-space) · [Bookmarks](#save-bookmarks-together) · [Connect an agent](#connect-an-agent) · [Cloudflare](#hosting) · [Build a client](#build-a-client) · [Privacy](#privacy-and-withdrawal)
-
-## Try it locally
-
-With Node 24 and pnpm 11, run these commands from the repository root.
-
-```sh
-pnpm install --frozen-lockfile
-pnpm demo
-```
-
-Open **Research** and select the MTEB paper. Ana and Ben saved it independently. Both get credit on a single source. Press `/` and type `saved:ben MTEB` to find it again. Open the decision about choosing a model to see Ben's correction.
-
-The demo starts its own loopback server, opens Browse as Ana and uses public references with invented notes. It needs no account, agent setup or access to your messages. Press `q` to return to the demo prompt, `?` for commands to use in another terminal, Enter to reopen Browse or `q` again to stop and discard the temporary data. After building, `scripts/try.sh` runs the same demo directly.
-
-For your own space, start with [setup](#guided-setup), [connect an agent](#connect-an-agent) or [save bookmarks](#save-bookmarks-together). The browser extension is optional. Slack and email need a configured agent reader or an event producer.
+[Start a server](#run-your-own-space) · [Invite someone](#invite-someone) · [Try the demo](#try-it-locally) · [Bookmarks](#save-bookmarks-together) · [Connect an agent](#connect-an-agent) · [Hosting](#hosting) · [Build a client](#build-a-client) · [Privacy](#privacy-and-withdrawal)
 
 ## Run your own space
 
-After the full install above, launch the terminal UI from the checkout.
+**Already installed?** Run `secondary serve` to start your local server and open Browse. If it’s already running, use `secondary browse`. If you received an invite, [join the existing server](#invite-someone).
+
+**First time hosting?** With Git, Node 24 and pnpm 11, run the following. Replace `Ana` and `garden` with your name and first space.
 
 ```sh
-pnpm --filter @secondary/cli build
-node packages/cli/dist/index.js
+git clone https://github.com/armaan-25/secondary.git
+cd secondary
+pnpm install --frozen-lockfile
+scripts/install-cli.sh
+export PATH="$HOME/.local/bin:$PATH"
+secondary serve --name Ana --space garden
 ```
 
-1. Choose **Start local server**. Enter a name and a space, then confirm.
-2. Open a directory. Press `a` to add a link or `/` to search.
-3. Press `,` for Settings. Use `t` for people, `c` for agents or `s` then uppercase `S` for hosting.
-4. Press `q` to leave Browse. At the local server prompt, press Enter to reopen or Ctrl-C to stop. Your data stays on disk.
+Keep this terminal open. Press `a` to save a link, `/` to search or `,` for Settings. Press `q` to return to the server prompt, Enter to reopen Browse or Ctrl-C at the prompt to stop. Restart with `secondary serve`. Your data stays on disk.
 
-Run the same Node command again to reopen Secondary. For the examples below, either install the command or replace `secondary` with `node packages/cli/dist/index.js`.
+**“Couldn't reach the space server”?** Run `secondary status` to check the saved address. For a stopped local server such as `http://127.0.0.1:41730`, run `secondary serve`. For an HTTPS space, check with its host. Add the `export PATH` line above to your shell profile if the command disappears in a new terminal.
+
+## Invite someone
+
+**Check the address first.** Run `secondary status`. A local server works only on that computer, using separate user accounts. For another computer, [host over HTTPS](#hosting) and create the invite on that server. A new Cloudflare space starts empty. It does not copy your local space.
+
+**Owner** — In Browse press `,`, select the space with Tab, then press `t` for Team members and `i` to invite. Type the guest’s name and press Enter. Press `c` to copy the install and join command or `j` if they already have Secondary. Esc closes the invite. You can also copy the first-time command from a terminal.
+
+```sh
+secondary invite Ben --space garden --copy
+```
+
+Omit `--copy` to print both options. **Send one command privately.** Both use the same code, which works once and expires in 24 hours. Secondary sends no message. New members can contribute. Use Team members to [change their role](#browse-a-space).
+
+**Guest** — Run the command in your own terminal. The first-time command needs Git and Node 24 with npm. It downloads this repository into `~/.local/share/secondary-client`, builds the CLI using pnpm and joins the host’s space. It leaves your agent settings alone. Keep the checkout in place. To check your login and open the space, run
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+secondary status
+secondary browse
+```
+
+## Try it locally
+
+From a checkout with `pnpm install --frozen-lockfile` complete, run `pnpm demo`. Open **Research** and select the MTEB paper. Ana and Ben saved it independently. Both get credit on a single source. Press `/` and type `saved:ben MTEB` to find it again. Open the decision about choosing a model to see Ben's correction.
+
+The demo starts its own loopback server, opens Browse as Ana and uses public references with invented notes. It needs no account, agent setup or access to your messages. Press `q` to return to the demo prompt, `?` for commands to use in another terminal, Enter to reopen Browse or `q` again to stop and discard the temporary data. After building, `scripts/try.sh` runs the same demo directly.
 
 ## Install
 
@@ -84,33 +98,16 @@ Local setup briefly starts the server, saves the owner login and connects only t
 
 If you already joined a space, use `--host saved`. To include a conversation, select its destination and both IDs with `--space garden --with ben --chat "<chat-id>"`. Review the audience and sharing rules before applying. Ben must consent separately as described under [Capture a conversation](#capture-a-conversation-into-a-space).
 
-### Set up a shared space directly
+### Check a shared space
 
-Ana runs a server and invites Ben:
-
-```sh
-secondary serve --name Ana   # keeps running in this terminal
-secondary invite ben         # in a second terminal: prints a one-time line for Ben
-```
-
-The first `serve` makes Ana the owner and saves tokens for her and her Claude Code. In an interactive terminal, `serve` opens Browse automatically. Press `q` to return to the running server, Enter to reopen Browse or `?` for setup instructions. Ctrl-C at the server prompt stops it. The next `serve` keeps your data.
-
-`secondary serve` listens on this machine only. For Ben to reach it from his own, the server needs an HTTPS address. Host it on Cloudflare (see Hosting), or put it behind an HTTPS proxy.
-
-The invite line works once and expires after 24 hours. Ben runs it, naming the agents he uses:
+After [joining](#invite-someone), have Ana run the first line and Ben run the second. Both should see the same source.
 
 ```sh
-secondary join https://<server>#inv_… --agent claude-code --agent codex
+secondary add https://example.com/soil-survey "the method we'll copy" --tag soil --space garden
+secondary search soil survey --space garden
 ```
 
-`join` saves the server address, Ben's token and one token for each agent, readable only by him. It prints setup instructions. Neither `join` nor `serve` changes agent settings.
-
-Now both of them add and search:
-
-```sh
-secondary add https://example.com/soil-survey "the method we'll copy" --tag soil
-secondary search soil survey
-```
+`join` saves a person token and a Claude Code token by default. Guests who already have the CLI can append `--agent claude-code --agent codex` to the join command to request both tokens. Connecting an agent is a separate step.
 
 ### Connect an agent
 
@@ -210,10 +207,11 @@ A space with [project rules](#project-labels-and-optional-semantic-search) shows
 | A selected source | `g` connections, `n` annotate, `F` report link health, `p` private note, `P` read private notes and `s` share the selected one after confirmation |
 | An entry | Space see its history, `c` correct, `x` retire, `v` resolve an objection |
 | Review | `y` accept or `n` reject an agent's proposal |
-| Settings | `,` opens Settings. Tab switches spaces. On the space name, owners press `n` to rename it for everyone. Enter opens the selected tool and `/` filters a list |
+| Space settings | `,` opens Settings. Tab switches spaces. On the space name, owners press `n` to rename it for everyone. Enter opens the selected tool and `/` filters a list |
+| Global settings | `c` opens agent setup. `s` opens the server and hosting controls. `m` also reveals your tokens for this server |
 | Sources and Trash | In Sources, `b` blocks or unblocks an item in your directories and `x` moves it to your Trash. In Trash, `u` restores it for up to 30 days |
 | Tags and Log | In Tags, `a` names a tag, then choose a source and press Enter. `m` renames a tag. In Log, Enter shows the affected item |
-| Team members | `t` lists everyone with access. Owners use ← → to select a member, `e` to switch between Viewer and Editor, then type `yes` and press Enter. `i` creates an invite after confirmation |
+| Team members | `t` lists everyone with access. Owners use ← → to select a member, `e` to switch between Viewer and Editor, then type `yes` and press Enter. `i` opens [invitations](#invite-someone) |
 | Connect an agent | `c` shows the setup commands. Tab switches between Codex and Claude Code |
 | Server settings | `s` shows the current server, space and readers. `S` opens hosting. `b` sets the project space, `f` changes its local copy folder (`-` disables it), `v` switches saved logins when available |
 | More | `m` in Settings reveals routes, entries, review and tokens. On a route, `y` consents, `p` pauses or resumes local delivery, `s` stops and `x` withdraws. On a token, `x` revokes it |

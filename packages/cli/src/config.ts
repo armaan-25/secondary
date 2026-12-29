@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -24,6 +25,15 @@ export function cliArgv(): string[] {
 export function shellWord(path: string): string {
   if (/[\x00-\x1f\x7f]/.test(path)) throw new Error("Unsupported control character in command.");
   return /^[\w./-]+$/.test(path) ? path : "'" + path.replaceAll("'", "'\\''") + "'";
+}
+
+/** An explicit copy sends the command to stdin, never to a shell. */
+export function copyCommand(input: string): boolean {
+  const tools = process.platform === "darwin" ? [["pbcopy"]]
+    : process.platform === "win32" ? [["clip"]]
+    : [["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]];
+  return tools.some(([tool, ...args]) =>
+    spawnSync(tool!, args, { input, stdio: ["pipe", "ignore", "ignore"], timeout: 1500 }).status === 0);
 }
 
 export function configPath(env: NodeJS.ProcessEnv = process.env): string {

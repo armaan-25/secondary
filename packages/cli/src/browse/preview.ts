@@ -536,9 +536,10 @@ function setupLines(shown: Extract<Focus, { kind: "setting" }>, me: string, widt
     lines.push([]);
     if (shown.member && access?.viewers) lines.push(...text("← →  Choose member    e  Change role", theme.accent),
       ...text("Viewers read. Editors can also contribute. Their agents follow the same rules.", theme.dim));
-    if (access?.owner) lines.push(...text("i  Invite someone", theme.accent), ...text("One use, valid for 24 hours.", theme.dim));
+    if (access?.owner) lines.push(...text("i  Invite someone", theme.accent), ...text("Copy a one-time command. Valid for 24 hours.", theme.dim));
     else lines.push(...text("Ask the space owner to invite someone.", theme.dim));
-    if (server?.local) lines.push([], ...text("Other devices need an HTTPS server.", theme.fg(WAITING_COLOR)));
+    if (server?.local) lines.push([], ...text("Other devices need an HTTPS server.", theme.fg(WAITING_COLOR)),
+      ...text("s  Server settings    S  Hosting", theme.accent));
     return lines;
   }
   if (page === "connect") {
@@ -566,7 +567,8 @@ function setupLines(shown: Extract<Focus, { kind: "setting" }>, me: string, widt
   }
   const lines: Lines = [section("Server settings", width, theme)];
   if (server) lines.push(...text(server.address, theme.accent), ...text(server.local ? "Local  ·  this machine only" : "Remote  ·  HTTPS", theme.fg(SHARED_COLOR)));
-  lines.push([], infoRow("Space", spaceLabel(space), width, theme, theme.bold));
+  if (server?.alternatives?.length) lines.push(...text("v  Switch saved server", theme.accent));
+  lines.push([], section("Selected space", width, theme), infoRow("Space", spaceLabel(space), width, theme, theme.bold));
   if (access?.title) lines.push(infoRow("Space ID", space.name, width, theme));
   if (access?.members?.length) {
     const readers = access.members.join(", ");
@@ -576,7 +578,6 @@ function setupLines(shown: Extract<Focus, { kind: "setting" }>, me: string, widt
   const channels = [...new Set(space.routes.filter(route => route.status === "active" && route.publisher === me && route.local === "on").map(route => route.channel))];
   const routes = wrap(channels.join(", ") || "none active", Math.max(1, width - 17), Infinity);
   for (const [i, row] of routes.entries()) lines.push(infoRow(i ? "" : "Your routes", row, width, theme));
-  if (server?.alternatives?.length) lines.push(...text("v  Switch saved server", theme.accent));
   lines.push([], section("Project defaults", width, theme));
   if (server?.directory) lines.push(...text(server.directory, theme.dim));
   lines.push(infoRow("Default space", project?.space ?? "unset", width, theme));

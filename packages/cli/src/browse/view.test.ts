@@ -738,6 +738,31 @@ describe("Settings and connection guides", () => {
     expect(press(add.state, "return", "return", "return").effect).toMatchObject({ type: "addSource", space: "launch", source: { url: "https://example.com/soil" } });
   });
 
+  it("keeps one set of global tools below all spaces and invites to the selected one", () => {
+    const settings = press(mixedSpaces(), ",").state;
+    const screen = draw(settings);
+    expect(screen).toMatch(/Space settings[\s\S]*garden[\s\S]*Team members[\s\S]*launch[\s\S]*Global settings[\s\S]*Connect an agent[\s\S]*Server settings/);
+    expect(screen.match(/Global settings/g)).toHaveLength(1);
+    const server = press(settings, "tab", "s").state;
+    expect(press(server, "t", "i").state.ask).toMatchObject({ kind: "invite", space: "launch" });
+  });
+
+  it("keeps invite codes out of the frame and sends copy keys to the current invite only", () => {
+    const team = press(setup(), ",", "t").state;
+    const invite = { name: "Ben", space: "garden", local: true, expiresAt: new Date(NOW + 86400000).toISOString(),
+      join: "secondary join https://example.com#inv_demo", install: "install --join https://example.com#inv_demo" };
+    const ready = { ...team, invite };
+    const screen = draw(ready, { width: 48, height: 18 });
+    expect(screen).toContain("Invite Ben");
+    expect(screen).toContain("This computer only");
+    expect(screen).not.toContain("inv_demo");
+    expect(press(ready, "c").effect).toEqual({ type: "copyInvite", command: "install" });
+    expect(press(ready, "j").effect).toEqual({ type: "copyInvite", command: "join" });
+    expect(press(ready, "i").effect).toBeNull();
+    expect(draw({ ...ready, invite: { ...invite, manual: invite.join } })).toContain(invite.join);
+    expect(press(ready, "escape").state).toEqual(team);
+  });
+
   it("confirms a default or server switch and edits the selected project's copy separately", () => {
     const state = { ...setup(), server: { ...setup().server, alternatives: ["https://example.com/a", "https://example.com/b"] } };
     const server = press(state, ",", "s").state;

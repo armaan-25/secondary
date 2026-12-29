@@ -8,7 +8,7 @@ import { userInfo } from "node:os";
 import { resolve } from "node:path";
 import type { Command } from "commander";
 import { z } from "zod";
-import { shellCommand } from "../config";
+import { copyCommand, shellCommand } from "../config";
 import { BINDING_FILE } from "../binding";
 import { browse } from "../browse";
 import { cloudflareDir, deployToCloudflare, findWrangler } from "../cloudflare";
@@ -48,7 +48,7 @@ function nextSteps(owner: Owner, url: string, where = "It listens on this machin
     "",
     `This server is ${url}. Its owner is ${owner.name} (${owner.person}), with the space "${owner.space}".`,
     "Next:",
-    `  secondary invite <name>              a one-time line for someone to join ${owner.space}`,
+    `  secondary invite <name> --copy       copy a one-time install and join command for ${owner.space}`,
     `  secondary add <url> "why it matters"  add a source to ${owner.space}`,
     `  ${shellCommand()} connect ${DEFAULT_AGENT}    preview MCP and prompt context for Claude Code`,
     `  MCP only, by hand instead: ${connectLine(DEFAULT_AGENT)}`,
@@ -90,7 +90,7 @@ function serveTerminal(owner: Owner, url: URL, setup: string, stop: () => void, 
     say("");
     tip("Share " + owner.space, style.bold);
     tip(cli + ' add <url> "why it matters"', style.accent);
-    tip(cli + " invite <name>", style.accent);
+    tip(cli + " invite <name> --copy", style.accent);
     tip("Invites work once. Other devices need an HTTPS server.");
     if (setup) tip(setup);
     rule();
@@ -254,17 +254,26 @@ function registerInvite(program: Command): void {
     program,
     program
       .command("invite")
-      .description("A one-time line someone runs to join your spaces, valid for 24 hours (owner)")
+      .description("Create a private install or join command, valid once for 24 hours (owner)")
       .argument("<name...>", "their name")
+      .option("--copy", "copy the install and join command to the clipboard")
       .option("--space <name>", "a space to share; repeat for more. Otherwise the project's .secondary.json, or your only space", collect, []),
     async (output, options, who) => {
-      const flags = z.object({ space: z.array(z.string()) }).parse(options);
+      const flags = z.object({ space: z.array(z.string()), copy: z.boolean().optional() }).parse(options);
       const full = words(who);
       const target = await person();
       const spaces = flags.space.length ? [...new Set(flags.space)] : [await spaceFor(undefined, target)];
-      const { line, expiresAt } = await createInvite(target, { id: personId(full), name: full }, spaces);
-      if (!human(output)) return { join: line, expiresAt, spaces };
-      return `${line}\nSend that line to ${full}. It works once, until ${localTime(expiresAt)}, for ${spaces.join(", ")}.`;
+      const invite = await createInvite(target, { id: personId(full), name: full }, spaces);
+      const copied = flags.copy && copyCommand(invite.install);
+      if (!human(output)) return { ...invite, spaces, ...(flags.copy ? { copied } : {}) };
+      const details = `${clean(full)} · ${spaces.map(clean).join(", ")} · one use until ${localTime(invite.expiresAt)}`;
+      const reach = invite.local ? "This computer only. For another device, invite from an HTTPS server." : "Share privately.";
+      if (copied) return `Copied install and join command. Requires Git and Node 24 with npm.\n${details}\n${reach}`;
+      return [
+        ...(flags.copy ? ["Clipboard unavailable. Copy one command below."] : []),
+        details, reach, "", "First time · Git and Node 24 with npm", invite.install,
+        "", "Already installed", invite.join,
+      ].join("\n");
     },
   );
 }
@@ -278,7 +287,8 @@ const Joined = z.object({
 
 /** `<server>#<code>`, as `invite` prints it, with or without the `secondary join` in front. */
 export function parseInvite(raw: string): { url: URL; code: string } {
-  const text = raw.trim().replace(/^secondary\s+join\s+/, "");
+  const arg = raw.trim().replace(/^secondary\s+join\s+/, "");
+  const text = arg.startsWith("'") && arg.endsWith("'") ? arg.slice(1, -1).replaceAll("'\\''", "'") : arg;
   const at = text.lastIndexOf("#");
   const code = at < 0 ? "" : text.slice(at + 1);
   if (at < 0 || !/^inv_[A-Za-z0-9_-]+$/.test(code)) throw new SpaceError("An invite looks like https://server.example#inv_…, as `secondary invite` prints it.", 0, "bad_invite");
