@@ -44,9 +44,9 @@ Tests use invented people and fixtures. No test reads, uploads or publishes a re
 ### No Mac app
 
 The release consists of the CLI and space server.
-- The CLI reads selected Messages chats and can import agent sessions on request.
+- The CLI can import personal links from Messages, Slack and Gmail, share consented conversations and import agent sessions on request.
 - The private Library becomes a private space, a space with one member on a server you control. An existing Library is imported read-only.
-- Browsing is `secondary browse`.
+- Browsing is `secondary browse`. Other interfaces can use [CLI JSON or HTTP](README.md#build-a-ui) with the signed-in person's existing space permissions.
 
 ## How it's built
 
@@ -105,7 +105,7 @@ How a message becomes context:
 ```
 Set up   init  connect  disconnect  status  settings  serve
 Share    invite  join
-Use      add  search  browse  sync
+Use      add  search  browse  sync  trace
 Agents   mcp
 ```
 
@@ -121,6 +121,7 @@ Agents   mcp
 | `search <words>` | sources, entries and their history. Accepts `from:ben` and "what did Ben send about X" | Built |
 | `browse` | the terminal viewer, or paginated space data for clients with `--json` | Built |
 | `sync` | run capture and refresh folder copies now | Partly built |
+| `trace` | archive, search, resume, review and sync private sessions | Built for selected files, marked exports and SessionEnd events |
 | `mcp` | the stdio bridge from an agent to a space server | Built, as `mcp --remote` |
 
 Scripts can also use `context` (including `--hook`), `log`, `space` and `space admin`. `space` is the scripting form of browse's judgments, such as decide, correct, accept, reject and withdraw.
@@ -177,10 +178,15 @@ Each space has a mode. Every item an agent receives is labeled as source materia
 
 ### 4. Capture. Partly built.
 
+**Private sessions.** An owner can import a finished session, watch a folder of marked exports or register a project-specific SessionEnd command. The local archive retains original data, including tool activity. Shared spaces, the remote MCP server, prompt hooks, folder copies and scheduled space sync never read it. An optional local `trace mcp` process can return filtered dialogue, handoffs and reviewed decisions from one project. Candidates come from explicit user statements. Only local human review can accept or dismiss them. Optional similarity search uses a verified model on the device.
+
+Encrypted device transfer requires an explicit snapshot upload or a keyed watcher. A finished-session hook needs an explicit route to that watcher. Removal from the server leaves existing device copies alone. Review labels and search vectors remain local.
+
 Browser bookmarks and exported links use the source write path. A person can save a page, approve one folder for future links or preview and apply a file import. The server checks the destination and readers again before storing a batch. A configured agent can also forward URLs from a single approved library and folder on a structured MCP read.
 
 Conversation capture uses these paths.
-- **Native.** Messages is the first native source. The CLI reads a selected chat with two-person consent for delivery. Slack's Events API, through Socket Mode, is the next candidate, built only if Stage 3 has room.
+- **Personal native capture.** `space pull` previews one Gmail inbox, joined Slack channels, one incoming Messages chat or explicitly all incoming chats. With `--apply` it imports links into a dedicated private space. Slack and Gmail support `--from-now`, which is required for all joined Slack channels. Settings → Integrations opens provider setup without importing anything. No peer account or consent is required. The space rejects invitations and grants to another person. Existing spaces cannot be converted. Agent access requires an explicit space grant. A foreground `--watch` repeats the pull.
+- **Shared native capture.** Messages scans a selected two-person chat. `space route pull` reads a Slack DM or a Gmail thread on demand or in the foreground. Shared routes require current consent from both people and the configured publisher. The audience includes everyone with access to the destination. Personal pulls cannot deliver into shared routes.
 - **Agent-mediated.** MCP `capture` records the authenticated agent's report with a channel, words and an optional URL. Secondary receives no credentials for the originating platform. The agent must limit material to what the person supplied for the space.
 - **Automatic agent reads.** After explicit setup, a local `PostToolUse` rule selects an MCP tool, source ID, optional domain and destination on one server. It sends links by default. A person may include same-line notes from structured messages. A change in readers or the agent grant pauses delivery until the person approves again. The hook does not poll, retain responses or track upstream edits. Use a conversation route for sender attribution, consent and revisions.
 - **Universal.** `POST /v1/spaces/:space/events` accepts up to 500 classified v1 events on one consented route. The [HTTP contract](README.md#deliver-from-a-script) supports reordered replies, retry of missing parents, deduplication, text revisions and explicit withdrawal. Only the route publisher can deliver. Local JSON lines preserve account, conversation and sender identity without sharing the raw handles.
@@ -195,7 +201,7 @@ People can pause a source, disconnect it, see its recent activity and withdraw w
 
 **Built.** An optional launchd job runs `secondary sync` every hour by default. Delivery reads up to 500 queued events per route at a time. Only attempted revisions count toward the retry limit. A publisher can pause a route locally and resume from now, preserving the earlier queue. Status reports pending deliveries, failures, last read, last delivery, last successful run and semantic index state. The publisher can set a minimum interval or make a route manual with `sync --route <id> --schedule on|off`. An explicit `sync --route <id>` runs it now. Status reports when it next becomes eligible.
 
-**Planned, Stage 3.** Calendar schedules and agent end-of-session hooks remain open. Scripts can invoke sync on their own events. The actual launch time depends on macOS. Restarts, duplicate delivery and time offline lose nothing and duplicate nothing. An unreadable source never looks like a quiet one.
+**Planned, Stage 3.** Calendar schedules remain open. Scripts can invoke sync on their own events. The actual launch time depends on macOS. Restarts, duplicate delivery and time offline lose nothing and duplicate nothing. An unreadable source never looks like a quiet one.
 
 ### 6. Retrieval. Partly built.
 
@@ -240,6 +246,7 @@ Injected text is untrusted reference material. It's never presented as an instru
 Nobody should need to know about databases, tokens, model files, MCP transports, environment variables or background services.
 - **Built.** `connect` and `disconnect` preview the changes. With `--apply`, Secondary uses the agent's own MCP command and edits the user-level hook file. A private backup lets it restore the original file or preserve subsequent unrelated edits. Disconnect before uninstalling the CLI.
 - **Built.** `init` detects Claude Code and Codex on PATH and asks five questions, each with a default and a flag. It connects only selected agents. The memory question controls prompt context. The separate `--semantic` flag controls the local model. A Messages route requires a saved login and both people's consent for delivery.
+- **Provider setup.** Global settings opens Slack, Gmail or macOS permissions on request. Slack defaults to user read access for joined public and private channels, excluding DMs. It requests no bot. Each workspace or inbox needs its own authorization and foreground reader. The terminal can detect credential variables but only an applied pull checks the provider. Preview leaves the first-activation cutoff untouched.
 
 ### 9. Derived data and background work. Partly built.
 
@@ -393,7 +400,7 @@ Each stage ends with `.claude/checks.sh` passing.
 ## Not in this release
 
 - Fetching linked pages for previews. Titles come from the person or an agent.
-- Native Slack, Gmail and Drive connectors, unless Stage 3 has room for Slack.
+- Native Drive capture, provider sign-in UI and automatic synchronization of provider deletions.
 - A container image, unless self-hosting on Node proves hard without one.
 - Shared writes while offline, or any merge engine. Writes are online-only, and conflicts are refused.
 - A web reader, a window, or a hosted service run by the project.

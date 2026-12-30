@@ -4,6 +4,7 @@ import { createInterface } from "node:readline/promises";
 import type { Command } from "commander";
 import { z } from "zod";
 import { openCapture } from "../capture/state";
+import { initMemory } from "../browse/git";
 import { cliArgv, shellWord } from "../config";
 import { HOOK_CLIENTS, type HookClient } from "../hooks";
 import { detectedAgents, setupAgent } from "../mcp-setup";
@@ -218,6 +219,7 @@ async function init(f: Choices, detected: HookClient[], isHuman: boolean) {
 
 export function registerInit(program: Command) {
   run(program, program.command("init").description("Set up a server, agents, prompt context, capture and sync")
+    .option("--git", "preview project memory files in this repository, or create missing ones with --apply")
     .option("--host <host>", "local or saved")
     .option("--name <owner>", "local owner name")
     .option("--space <space>", "first local space or capture destination")
@@ -232,6 +234,10 @@ export function registerInit(program: Command) {
     .option("--mode <mode>", "links-and-replies or with-explanations")
     .option("--sync <choice>", "keep, manual or an interval such as 1h on macOS")
     .option("--apply", "apply the previewed choices without prompting"), async (output, flags) => {
+    if (flags.git) {
+      z.object({ git: z.literal(true), apply: z.boolean().optional(), agent: z.array(z.string()).max(0) }).strict().parse(flags);
+      return initMemory(process.cwd(), Boolean(flags.apply));
+    }
     const saved = await readSpaceConfig();
     const detected = detectedAgents();
     const prompt = human(output) && process.stdin.isTTY && !flags.apply ? createInterface({ input: process.stdin, output: process.stderr }) : undefined;

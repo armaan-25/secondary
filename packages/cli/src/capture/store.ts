@@ -73,6 +73,7 @@ export function openRouteStore(file: string) {
       route TEXT PRIMARY KEY, everySeconds INTEGER, lastSyncAt TEXT, lastSuccessAt TEXT
     ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS seen (route TEXT NOT NULL, local TEXT NOT NULL, shared TEXT, PRIMARY KEY (route, local));
+    CREATE TABLE IF NOT EXISTS private_start (scope TEXT PRIMARY KEY, since INTEGER NOT NULL) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS revisions (
       route TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL, identity TEXT NOT NULL, previous TEXT,
       PRIMARY KEY (route, id)
@@ -108,6 +109,9 @@ export function openRouteStore(file: string) {
     add: db.prepare(`INSERT INTO routes (id, space, label, channel, account, conversation, self, handles, mode, explainWithinSeconds, startAt, cursor, participants)
       VALUES (@id, @space, @label, @channel, @account, @conversation, @self, @handles, @mode, @explainWithinSeconds, @startAt, @cursor, @participants)`),
     seen: db.prepare("SELECT shared FROM seen WHERE route = ? AND local = ?"),
+    recent: db.prepare("SELECT local FROM seen WHERE route = ? ORDER BY rowid DESC LIMIT 500"),
+    startPrivate: db.prepare("INSERT OR IGNORE INTO private_start(scope, since) VALUES (?, ?)"),
+    privateSince: db.prepare("SELECT since FROM private_start WHERE scope = ?"),
     see: db.prepare("INSERT OR IGNORE INTO seen (route, local, shared) VALUES (?, ?, ?)"),
     forget: db.prepare("UPDATE seen SET shared = NULL WHERE route = ? AND local = ?"),
     revision: db.prepare("SELECT revision, identity, previous FROM revisions WHERE route = ? AND id = ?"),
@@ -267,6 +271,15 @@ export function openRouteStore(file: string) {
       return added;
     },
     get,
+    recentIds: (id: string) => sql.recent.all(id).map(row => String(row.local)),
+    hasImported: (scope: string, key: string) => Boolean(sql.seen.get("private:" + scope, digest(key))),
+    privateSince: transaction((scope: string, now: number) => {
+      sql.startPrivate.run(scope, now);
+      return z.number().int().positive().parse(sql.privateSince.get(scope)?.since);
+    }),
+    markImported: transaction((scope: string, keys: string[]) => {
+      for (const key of keys) sql.see.run("private:" + scope, digest(key), null);
+    }),
     list: (): LocalRoute[] => sql.all.all().map(parse),
     /** A paused route still claims the conversation so it cannot fall into a private import. */
     forConversation: (channel: string, account: string, conversation: string): LocalRoute[] =>

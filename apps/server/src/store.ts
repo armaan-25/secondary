@@ -11,6 +11,7 @@ import type { Classifier } from "./projects";
 import type { HostedIndex } from "./hosted";
 import type { SemanticIndex } from "./semantic";
 import { memoryDriver } from "./memory-driver";
+import { TraceId, traceStore, Vault } from "./traces";
 import { pinnedReader } from "./pin";
 import { activeCount, activeEntries, type Hit, INDEXERS, indexExists, lookedUp, lookedUpMany, match, matchCount, matchHistory, mergeIndex, messagesAbout, numberField, rebuildIndex, routed, tagCounts, tagged, termRows, terms, textField, unindex, withoutCommon } from "./space-index";
 
@@ -123,7 +124,11 @@ export const TokenRecordSchema = z.object({
 });
 export type TokenRecord = z.infer<typeof TokenRecordSchema>;
 
-const PersonSchema = z.object({ id: z.string(), name: z.string(), viewerIn: z.array(z.string().regex(SPACE_NAME)).optional() });
+const PersonSchema = z.object({
+  id: z.string(), name: z.string(),
+  viewerIn: z.array(z.string().regex(SPACE_NAME)).optional(),
+  privateSpaces: z.array(z.string().regex(SPACE_NAME)).optional(),
+});
 
 /** A one-time invite. Only the hash of its code is kept. It's deleted when it's used, so it works once. */
 export const InviteRecordSchema = z.object({
@@ -152,6 +157,7 @@ export type AccessFile = z.infer<typeof AccessFileSchema>;
  * changes only what that copy is missing, and replaying it twice changes nothing.
  */
 export const LedgerLineSchema = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("remove_trace"), person: PersonIdSchema, vault: Vault, id: TraceId, at: z.iso.datetime() }),
   z.object({ op: z.literal("withdraw_source"), space: z.string(), id: SourceSchema.shape.id, by: AuthorSchema, at: z.iso.datetime() }),
   z.object({ op: z.literal("withdraw_message"), space: z.string(), id: EventIdSchema, route: RouteIdSchema.optional(), by: AuthorSchema, at: z.iso.datetime() }),
   z.object({ op: z.literal("withdraw_route"), space: z.string(), id: RouteIdSchema, by: PersonIdSchema, at: z.iso.datetime() }),
@@ -346,6 +352,7 @@ export function readerOf(file: SpaceFile): ChangeReader {
 }
 
 export interface Store {
+  readonly traces: ReturnType<typeof traceStore>;
   readonly hosted?: HostedIndex;
   readonly semanticState: SemanticIndex["state"] | "off";
   memoryMode(space: string): MemoryMode;
@@ -709,6 +716,7 @@ export function makeStore(driver: SqlDriver, options: { journal?: (line: LedgerL
   };
   return {
     ...(driver.retention ? { retention: driver.retention } : {}),
+    traces: traceStore(driver, options.journal),
     spaceTitle,
     setSpaceTitle: (space, value, info) => transaction(() => {
       const title = SpaceTitle.parse(value);

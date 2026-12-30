@@ -1,4 +1,4 @@
-// Only the selected conversation is read. Classification and routing happen after this snapshot.
+// Shared routes are bound to one chat. Personal link capture can also select all incoming chats.
 import { join } from "node:path";
 import type { LocalEvent } from "@secondary/knowledge";
 import { DatabaseSync } from "node:sqlite";
@@ -110,6 +110,24 @@ const MessageRow = z.object({
 });
 
 export type ChatRead = { ok: true; events: LocalEvent[]; cursor: number };
+
+const LinkRow = MessageRow.pick({ rowid: true, guid: true, text: true, body: true });
+export function privateMessageLinks(root: string, guid: string | undefined, after: number) {
+  return withDb(root, db => {
+    const selected = guid ? chat(db, guid) : null;
+    if (guid && !selected) return { ok: false, reason: "no_chat" } as const;
+    const rows = db.prepare(`SELECT m.ROWID AS rowid, m.guid, m.text, m.attributedBody AS body
+      FROM message m WHERE m.ROWID > ? AND m.is_from_me = 0 AND coalesce(m.associated_message_type, 0) = 0
+      ${selected ? "AND EXISTS (SELECT 1 FROM chat_message_join j WHERE j.chat_id = ? AND j.message_id = m.ROWID)" : ""}
+      ORDER BY m.ROWID LIMIT 200`).all(after, ...(selected ? [selected.id] : []));
+    const items = rows.map(raw => {
+      const row = LinkRow.parse(raw);
+      const text = (row.text ?? attributedText(row.body)).replaceAll("\uFFFC", "");
+      return { id: row.guid, row: row.rowid, links: extractLinks(text).map(link => link.url) };
+    });
+    return { ok: true as const, items };
+  });
+}
 
 /**
  * The chat's messages after `cursor`, oldest first. Reactions (a tapback is its own row) are left

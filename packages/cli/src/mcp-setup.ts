@@ -234,7 +234,7 @@ function agentCommand(): string[] {
   return ["/usr/bin/env", `SECONDARY_CONFIG=${resolve(configPath())}`, ...cli];
 }
 
-export async function setupAgent(action: "connect" | "disconnect", agent: HookClient, apply: boolean, newSpace?: { server: URL; space: string }) {
+export async function setupAgent(action: "connect" | "disconnect", agent: HookClient, apply: boolean, newSpace?: { server: URL; space: string }, spaces?: string[]) {
   const remove = action === "disconnect";
   const file = connection(agent);
   const previous = read(file);
@@ -262,9 +262,10 @@ export async function setupAgent(action: "connect" | "disconnect", agent: HookCl
   const url = saved && serverUrl(process.env.SECONDARY_SPACE_URL ?? saved.url);
   if (saved && url) checkSavedServer(saved, url);
   const issue = saved && !saved.agents[agent];
-  if (issue && (!saved.token || !saved.spaces.length)) throw new Error("A saved person login with access to a space is required. Run secondary serve or join first.");
+  if (spaces && !issue) throw new Error("--spaces is for a new agent token. This client already has a saved token.");
+  if (issue && (!saved.token || !(spaces ?? saved.spaces).length)) throw new Error("A saved person login with access to a space is required. Run secondary serve or join first.");
   const token = preview ? `Create a token on ${serverBase(preview.server)} for ${preview.space}`
-    : issue ? `Create a token on ${serverBase(url!)} for ${saved.spaces.join(", ")}`
+    : issue ? `Create a token on ${serverBase(url!)} for ${(spaces ?? saved.spaces).join(", ")}${spaces ? "" : " excluding private capture spaces"}`
     : backup.issued ? `Revoke the token created on ${backup.issued.server}` : "Keep saved tokens";
   const args = host.args(remove ? "remove" : "add", bridge);
   const command = remove && registered === null ? null : [host.binary, ...args].map(shellWord).join(" ");
@@ -295,7 +296,7 @@ export async function setupAgent(action: "connect" | "disconnect", agent: HookCl
     replace(file, read(file), encode(backup));
     if (issue && url && saved.token) {
       const issued = z.object({ id: z.string(), token: z.string() }).parse(await spaceRequest(
-        { url, token: saved.token }, "POST", "v1/tokens", { agent, spaces: saved.spaces },
+        { url, token: saved.token }, "POST", "v1/tokens", { agent, spaces: spaces ?? saved.spaces, excludePrivate: !spaces },
       ));
       backup.issued = { server: serverBase(url), id: issued.id, hash: digest(issued.token) };
       replace(file, read(file), encode(backup));

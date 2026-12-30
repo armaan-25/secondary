@@ -14,7 +14,10 @@ export interface Screen {
 }
 
 const FOLDER_ICONS: Record<Folder, string> = { sources: "↗", trash: "⌫", entries: "✎", review: "!", tags: "#", routes: "⇄", log: "↻" };
-const SETUP: Record<Setting, [string, string]> = { team: ["@", "Team members"], connect: ["+", "Connect an agent"], server: ["◉", "Server settings"] };
+const SETUP: Record<Setting, [string, string]> = {
+  team: ["@", "Team members"], connect: ["+", "Connect an agent"],
+  integrations: ["⇄", "Integrations"], server: ["◉", "Server settings"],
+};
 const FOLDER_NAMES: Record<Folder, string> = { sources: "Sources", trash: "Trash", entries: "Entries", review: "Review", tags: "Tags", routes: "Capture routes", log: "Log" };
 
 /** Render only the visible rows, keeping the cursor near the middle when possible. */
@@ -148,6 +151,7 @@ function directoryContents(state: State, width: number, height: number, theme: T
     [span("  ↗  ", theme.accent), span("Content")],
     [span("  @  ", theme.accent), span("Team members")],
     [span("  +  ", theme.accent), span("Connect an agent")],
+    [span("  ⇄  ", theme.accent), span("Integrations")],
     [span("  ◉  ", theme.accent), span("Server settings")],
     [], [span("  ⏎  Open settings", theme.dim)]];
   if (!dir.items.length) return [[span("No items yet.", theme.dim)], [span("Open the directory and press a to add a link.", theme.dim)]];
@@ -260,6 +264,7 @@ function settingsLines(state: State, width: number, height: number, theme: Theme
       option(FOLDER_ICONS[row.folder], FOLDER_NAMES[row.folder], String(count), queued);
     } else {
       const detail = row.at === "team" ? String(space.browse?.people ?? "") : row.at === "connect" ? "MCP"
+        : row.at === "integrations" ? "3 sources"
         : state.server ? state.server.local ? "local" : "remote" : "";
       option(...SETUP[row.at], detail);
     }
@@ -370,13 +375,13 @@ function heading(state: State, width: number, theme: Theme): Span[] {
       add(spaceLabel(space));
       add(cursor.collection ? "#" + cursor.collection : FOLDER_NAMES[cursor.folder]);
     } else if (cursor.at === "token") add("Your tokens");
-    else if (cursor.at === "team" || cursor.at === "connect" || cursor.at === "server") add(SETUP[cursor.at][1]);
-    if (cursor.at === "connect" || cursor.at === "server" || cursor.at === "tokens" || cursor.at === "token") detail = "Global";
+    else if (cursor.at === "team" || cursor.at === "connect" || cursor.at === "integrations" || cursor.at === "server") add(SETUP[cursor.at][1]);
+    if (cursor.at === "connect" || cursor.at === "integrations" || cursor.at === "server" || cursor.at === "tokens" || cursor.at === "token") detail = "Global";
     else if (cursor.at === "team" || cursor.at === "folder") detail = space ? spaceLabel(space) : "";
   }
   if (state.filter && !state.ask) parts.push(span(`  “${state.filter}”`, theme.dim));
   const right: Span[] = [];
-  if (state.look && cursor.at !== "team" && cursor.at !== "connect" && cursor.at !== "server") add("Quick Look");
+  if (state.look && !(cursor.at in SETUP)) add("Quick Look");
   if (detail && widthOf(parts) + [...detail].length + position.length + 7 <= width) right.push(span(detail, tone));
   if (position) right.push(span((right.length ? "    " : "") + position, theme.accent));
   return headerParts(parts, right, width);
@@ -402,6 +407,7 @@ const LABELS: Record<Action, string> = {
   client: "tab client",
   team: "t team",
   connect: "c connect",
+  integrations: "I integrations",
   server: "s server",
   manage: ", settings",
   inbox: "w review",
@@ -441,6 +447,12 @@ export function keyBar(state: State): string {
   if (state.cursor.at === "server") return serverKeys(state).concat("esc back", "q quit").join("  ");
   if (state.look && state.cursor.at === "space" && spaceAt(state)?.browse?.owner) return "n rename  space close  q quit";
   if (state.look && state.cursor.at === "connect") return "tab client  esc back  q quit";
+  if (state.cursor.at === "integrations") {
+    if (!state.look) return "⏎ integrations  ↑↓ select  ⌫ back";
+    const provider = state.integration?.provider ?? "Slack";
+    const extra = provider === "Slack" ? "s scope  a my apps  " : provider === "Gmail" ? "a clients  " : "";
+    return `←→ source  ⏎ open  ${extra}c copy link  esc back`;
+  }
   if (state.look && state.cursor.at === "team" && actions(state).includes("invite")) return "i invite  esc back  q quit";
   if (state.look) return `${focus(state).kind === "item" ? "←→ previous and next  " : ""}${actions(state).includes("open") ? "⏎ open link  " : ""}space close  q quit`;
   const keys = actions(state).map(action => LABELS[action]);
@@ -468,7 +480,7 @@ function shortcuts(state: State): string {
     const action = item?.question ? "y confirm answer" : request.type === "private" ? "s promote" : "⏎ locate";
     return ["esc back", item && "↑↓ select", item && action, request.offset && "[ previous", result?.more && "] more", item && "PgUp/PgDn text"].filter(Boolean).join("  ");
   }
-  if (state.look) return keyBar(state);
+  if (state.look || state.cursor.at === "integrations") return keyBar(state);
   if (state.help) return "esc close";
   const { cursor } = state;
   const can = actions(state);
@@ -491,7 +503,7 @@ function shortcuts(state: State): string {
     const extra = can.includes("invite") ? [LABELS.invite] : [];
     if (state.spaces.length > 1) extra.unshift("tab space");
     if (cursor.at === "space" && spaceAt(state)?.browse?.owner) extra.unshift("n rename");
-    return ["↑↓ select", open, state.more ? "m less" : "m more", ...extra, LABELS.team, LABELS.connect, LABELS.server, "⌫ back", "? keys"].join("  ");
+    return ["↑↓ select", open, state.more ? "m less" : "m more", ...extra, LABELS.integrations, LABELS.team, LABELS.connect, LABELS.server, "⌫ back", "? keys"].join("  ");
   }
   const main = cursor.at === "list" || cursor.at === "search";
   const home = cursor.at === "directory" || cursor.at === "settings";
@@ -803,7 +815,7 @@ export function frame(state: State, screen: Screen, theme: Theme, now: number, a
   const height = Math.max(1, screen.height);
   if (state.invite) return inviteFrame(state.invite, state.status, width, height, theme, now);
   if (state.hosting) return hostingFrame(state, width, height, theme);
-  const settings = ["space", "folder", "team", "server", "connect", "tokens", "token"].includes(state.cursor.at);
+  const settings = ["space", "folder", "team", "server", "connect", "integrations", "tokens", "token"].includes(state.cursor.at);
   const inner = Math.min(settings ? 114 : 136, width >= 40 ? width - 4 : width);
   const pad = center(width, inner);
   if (height === 1) return footer(state, width, width, theme);

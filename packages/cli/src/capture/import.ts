@@ -22,9 +22,10 @@ const Info = z.object({
   tags: z.array(z.string()).default([]), deletedAt: z.string().nullish(), mediaType: z.string().nullish(),
 });
 
-export async function privateWriter(target: SpaceTarget, space: string) {
+export async function privateWriter(target: SpaceTarget, space: string, personal = false) {
   const path = `v1/spaces/${encodeURIComponent(space)}/private-import`;
-  const check = z.object({ allowed: z.boolean() }).parse(await spaceRequest(target, "GET", path));
+  const check = z.object({ allowed: z.boolean(), personal: z.boolean().optional() }).parse(await spaceRequest(target, "GET", path));
+  if (personal && !check.personal) throw new Error("Choose a new private capture space. Existing spaces cannot be converted.");
   if (!check.allowed) throw new Error("Import requires a person token and a space only you can read.");
   return async (source: { url: string; title?: string; note?: string; text?: string; tags?: string[] }) => {
     const result = await spaceRequest(target, "POST", path, source);

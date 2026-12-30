@@ -8,7 +8,8 @@ const require = createRequire(import.meta.url);
 const licenses = bundled.map(name => readFileSync(join(dirname(require.resolve(name)), "LICENSE"), "utf8"));
 
 export default defineConfig({
-  entry: ["src/index.ts"],
+  entry: ["src/index.ts", "src/producer.ts"],
+  splitting: false,
   format: ["esm"],
   noExternal: [/^@secondary\//, ...bundled],
   minify: true,

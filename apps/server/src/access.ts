@@ -65,6 +65,10 @@ function mint(input: { person: string; agent?: string; spaces: readonly string[]
 
 export type Issued = { ok: true; id: string; token: string } | { ok: false; message: string };
 
+export function privateOwner(access: AccessFile, space: string) {
+  return access.people.find(person => person.privateSpaces?.includes(space))?.id;
+}
+
 export function issueToken(store: Store, input: { person: string; agent?: string; spaces: string[]; owner?: boolean }, now: string): Issued {
   return store.updateAccess<Issued>((access) => {
     if (!access.people.some((p) => p.id === input.person)) return { result: { ok: false, message: `No person ${input.person}. Add them first.` } };
@@ -72,6 +76,8 @@ export function issueToken(store: Store, input: { person: string; agent?: string
     if (input.owner && input.agent !== undefined) return { result: { ok: false, message: "Only a person token can be an owner's. An agent's can't." } };
     const unknown = input.spaces.filter((space) => !store.space(space));
     if (unknown.length || !input.spaces.length) return { result: { ok: false, message: unknown.length ? `No space named ${unknown.join(", ")}.` : "Name at least one space." } };
+    if (input.spaces.some(space => (privateOwner(access, space) ?? input.person) !== input.person))
+      return { result: { ok: false, message: "A private capture space cannot be granted to another person." } };
     const { record, token } = mint(input, now);
     return { next: { ...access, tokens: [...access.tokens, record] }, result: { ok: true, id: record.id, token } };
   });
@@ -139,14 +145,18 @@ const LIVE_INVITES = 100;
 export const INVITE_MS = 24 * 3_600_000;
 
 /** Creates a space and adds it to the owner's token in one transaction. A name someone else already has is refused, never shared. */
-export function createSpaceFor(store: Store, principal: Principal, name: string): { ok: true; status: "created" | "unchanged"; name: string } | Refused {
+export function createSpaceFor(store: Store, principal: Principal, name: string, personal = false): { ok: true; status: "created" | "unchanged"; name: string } | Refused {
   const owner = asOwner(principal, "create a space");
   if ("ok" in owner) return owner;
   return store.updateAccess<{ ok: true; status: "created" | "unchanged"; name: string } | Refused>((access) => {
     const token = access.tokens.find((t) => t.id === owner.tokenId);
+    if (personal && store.space(name) && privateOwner(access, name) !== owner.person)
+      return { result: refuse(409, "space_exists", "Choose a new name for private capture. Existing spaces cannot be converted.") };
     if (store.space(name)) return { result: token?.spaces.includes(name) ? { ok: true, status: "unchanged", name } : refuse(409, "space_exists", `A space named ${name} already exists. Pick another name.`) };
     const tokens = access.tokens.map((t) => (t.id === owner.tokenId ? { ...t, spaces: [...t.spaces, name].sort() } : t));
-    return { next: { ...access, tokens }, create: name, result: { ok: true, status: "created", name } };
+    const people = personal ? access.people.map(person => person.id === owner.person
+      ? { ...person, privateSpaces: [...(person.privateSpaces ?? []), name] } : person) : access.people;
+    return { next: { ...access, people, tokens }, create: name, result: { ok: true, status: "created", name } };
   });
 }
 
@@ -170,6 +180,8 @@ export function createInvite(store: Store, principal: Principal, input: { person
     expiresAt: new Date(now + INVITE_MS).toISOString(),
   };
   return store.updateAccess<{ ok: true; code: string; expiresAt: string } | Refused>((access) => {
+    if (spaces.some(space => privateOwner(access, space)))
+      return { result: refuse(403, "private_only", "Private capture spaces cannot be shared by invitation.") };
     const invites = live(access.invites, now);
     if (invites.length >= LIVE_INVITES) return { result: refuse(409, "too_many_invites", `There are ${invites.length} open invites. Wait for some to be used or to expire.`) };
     return { next: { ...access, invites: [...invites, invite] }, result: { ok: true, code, expiresAt: invite.expiresAt } };
@@ -191,9 +203,9 @@ export function join(store: Store, input: { code: string; agents: readonly strin
   const at = new Date(now).toISOString();
   return store.updateAccess<Joined | Refused>((access) => {
     const invite = access.invites.find((i) => i.id === found.id);
-    if (!invite || Date.parse(invite.expiresAt) <= now) return { result: INVALID_INVITE };
+    if (!invite || Date.parse(invite.expiresAt) <= now || invite.spaces.some(space => privateOwner(access, space))) return { result: INVALID_INVITE };
     const known = access.people.find((p) => p.id === invite.person.id);
-    const person = known ?? invite.person;
+    const person = known ? { id: known.id, name: known.name } : invite.person;
     const issued = mint({ person: person.id, spaces: invite.spaces }, at);
     const agents = input.agents.map((agent) => ({ agent, ...mint({ person: person.id, agent, spaces: invite.spaces }, at) }));
     return {
@@ -208,10 +220,11 @@ export function join(store: Store, input: { code: string; agents: readonly strin
 }
 
 /** An agent token for the caller's own person, for the caller's spaces or some of them. */
-export function issueAgentToken(store: Store, principal: Principal, input: { agent: string; spaces?: string[] | undefined }, now: string): { ok: true; id: string; token: string } | Refused {
+export function issueAgentToken(store: Store, principal: Principal, input: { agent: string; spaces?: string[]; excludePrivate?: boolean }, now: string): { ok: true; id: string; token: string } | Refused {
   const person = asPerson(principal, "issue a token");
   if ("ok" in person) return person;
-  const spaces = input.spaces ?? person.spaces.filter((space) => store.space(space));
+  const requested = input.spaces ?? person.spaces.filter(space => store.space(space));
+  const spaces = !input.spaces || input.excludePrivate ? requested.filter(space => !privateOwner(store.access(), space)) : requested;
   const missing = spaces.filter((space) => !person.spaces.includes(space) || !store.space(space));
   if (missing.length) return notGranted(missing);
   if (!spaces.length) return refuse(400, "invalid", "Name at least one space.");

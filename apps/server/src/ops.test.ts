@@ -54,6 +54,32 @@ async function seed(call: ReturnType<typeof server>["call"]) {
 }
 
 describe("backup and restore", () => {
+  it("keeps a removed trace unavailable after restoring even a pre-upload backup", async () => {
+    const backups = join(root, "backups");
+    const live = openStore(join(root, "data"), { journal: ledgerWriter(backups) });
+    const vault = "a".repeat(64), id = "tr_" + "b".repeat(64);
+    const chunk = { part: 0, total: 1, data: "A".repeat(48) };
+    const now = Date.now();
+    const before = await backupNow(live, backups, 24, now);
+    live.traces.upload("ana", vault, id, chunk);
+    const during = await backupNow(live, backups, 24, now + 1);
+    expect(live.traces.remove("ana", vault, id)).toBe(true);
+    expect(live.traces.remove("ana", vault, id)).toBe(true);
+    live.close();
+    expect(readLedger(backups)).toHaveLength(1);
+    expect(readFileSync(join(backups, LEDGER), "utf8")).not.toContain(chunk.data);
+    for (const [i, snapshot] of [before, during].entries()) {
+      const dir = join(root, "copy" + i);
+      expect(restore(snapshot, dir, backups)).toEqual({ applied: 1 });
+      const copy = openStore(dir);
+      try {
+        expect(copy.traces.read("ana", vault, id, 0)).toBeUndefined();
+        expect(copy.traces.upload("ana", vault, id, chunk)).toBeNull();
+        expect(settle(copy, readLedger(backups))).toEqual({ applied: 0 });
+      } finally { copy.close(); }
+    }
+  });
+
   it("restores a snapshot from before a withdrawal and a revocation, and serves neither", async () => {
     const data = join(root, "data");
     const backups = join(root, "backups");

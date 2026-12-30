@@ -1,9 +1,11 @@
 import { listChats } from "../capture/messages";
+import { setTimeout as sleep } from "node:timers/promises";
+import { checkBatch, nativeScope, readNative, ReaderError, type Reader } from "../capture/native";
 import { changeCapture, messagesRoot, openCapture, previewChat, stopLocal } from "../capture/state";
 import type { Command } from "commander";
 import type { JsonValue } from "../output";
 import { z } from "zod";
-import { deliverCapture } from "../deliver";
+import { deliver, deliverCapture } from "../deliver";
 import { type OutputOptions, writeOutput } from "../output";
 import { clean } from "../render/cards";
 import { SpaceError, spaceRequest, type SpaceTarget } from "../space-client";
@@ -61,7 +63,7 @@ const describe = (r: Route) => `${r.id} ${r.label ? `"${clean(r.label)}" ` : ""}
 
 const Mode = z.object({ mode: z.enum(["links-and-replies", "with-explanations"]).default("links-and-replies"), explainWithin: z.coerce.number().int().min(10).max(600).default(120) });
 
-/** Where the route reads: a Messages chat, or a conversation another program sends as JSON lines. */
+/** Bind provider identifiers locally. The server sees only the channel and the two people. */
 function sourceOf(options: Record<string, unknown>, other: string) {
   const flags = z.object({ chat: z.string().optional(), channel: z.string().optional(), account: z.string().optional(), conversation: z.string().optional(), handle: z.array(z.string()).default([]) }).parse(options);
   if (flags.chat) return { channel: "messages", local: { kind: "messages" as const, chat: flags.chat } };
@@ -83,7 +85,7 @@ const where = (command: Command) =>
   command
     .requiredOption("--with <person>", "the other person, by their id in the space")
     .option("--chat <id>", "a Messages chat, from `secondary space route chats`")
-    .option("--channel <name>", "for a conversation sent as JSON lines: its channel")
+    .option("--channel <name>", "slack, gmail, or the channel of an external event producer")
     .option("--account <id>", "its account")
     .option("--conversation <id>", "its conversation")
     .option("--handle <handle=person...>", "which sender is the other person")
@@ -145,6 +147,48 @@ export async function createRoute(target: SpaceTarget, space: string, options: R
     throw error;
   }
   return created;
+}
+
+export async function pullRoute(target: SpaceTarget, space: string, id: string, apply: boolean, read: Reader = readNative) {
+  const store = openCapture(target.url);
+  if (!store) throw Error("No local capture routes for this server.");
+  try {
+    const current = async () => {
+      const me = z.object({ kind: z.literal("person"), person: z.string(), spaces: z.array(z.string()) })
+        .parse(await spaceRequest(target, "GET", "v1/me"));
+      const { routes } = z.object({ routes: z.array(RouteSchema) }).parse(await spaceRequest(target, "GET", `${at(space)}/routes`));
+      const route = routes.find(row => row.id === id);
+      const local = store.get(id);
+      if (!local || local.space !== space || local.self !== me.person || !me.spaces.includes(space) || route?.publisher !== me.person)
+        throw Error("Only the publisher of this route can pull it on the machine that set it up.");
+      if (local.state !== "on") throw Error("This local route is paused or stopped.");
+      if (route.status !== "active" || !route.activeSince) throw Error("Pull needs active consent from both people for the current audience.");
+      const scope = nativeScope(local, route.activeSince);
+      if (route.channel !== local.channel || route.mode !== local.mode || (route.mode === "with-explanations" && route.explainWithinSeconds !== local.explainWithinSeconds) ||
+          route.participants.length !== 2 || !route.participants.includes(me.person) || !route.participants.includes(local.handles[scope.peer]!))
+        throw Error("The local mapping does not match the consented route.");
+      return { scope, version: route.version, audience: route.audience, activeSince: route.activeSince, mode: route.mode };
+    };
+    const before = await current();
+    const { scope, audience, mode } = before;
+    const summary = { route: id, space, channel: scope.channel, since: new Date(scope.since).toISOString(), mode, audience };
+    if (!apply) return { ...summary, preview: true as const };
+    let events;
+    try {
+      events = await read(scope.channel === "gmail" ? { ...scope, seen: store.recentIds(id) } : scope);
+      checkBatch(scope, events);
+    } catch (error) {
+      const code = error instanceof ReaderError ? error.code : "reader_failed";
+      if (code === "participants_changed" && store.get(id)?.state === "on") store.pause(id);
+      store.scanned(id, new Date().toISOString(), code);
+      throw error;
+    }
+    if (JSON.stringify(await current()) !== JSON.stringify(before)) throw Error("Consent or local capture changed during this pull. No messages queued.");
+    const captured = store.capture(id, events, null);
+    store.scanned(id, new Date().toISOString(), null);
+    const { delivered, held, refused, failures } = await deliver(store, target, () => {}, id);
+    return { ...summary, preview: false as const, ...captured, delivered, held, refused, failures };
+  } finally { store.close(); }
 }
 
 export function registerRouteCommands(program: Command): void {
@@ -244,7 +288,28 @@ export function registerRouteCommands(program: Command): void {
     );
   });
 
-  run(program, route.command("deliver").description("Read each route's conversation now and deliver what's waiting (also part of `secondary sync`)"), async (output) => {
+  run(program, route.command("pull").description("Preview or read one consented Slack DM or Gmail thread")
+    .argument("<space>").argument("<route>")
+    .option("--apply", "read this conversation and deliver selected messages")
+    .option("--watch <seconds>", "with --apply, repeat in the foreground every 60 seconds or longer"), async (output, flags, space, id) => {
+    const { apply, watch } = z.object({ apply: z.boolean().default(false), watch: z.coerce.number().int().min(60).max(86400).optional() }).parse(flags);
+    const target = await savedTarget(process.env);
+    for (;;) {
+      try {
+        const r = await pullRoute(target, String(space), String(id), apply);
+        const line = r.preview ? `${r.channel} → ${r.space} · ${r.mode} · readers ${r.audience.join(", ")}\nNo provider contacted. Repeat with --apply to pull after consent.` :
+          `${r.channel} → ${r.space} · ${r.shared} queued · ${r.kept} kept private · ${r.delivered} delivered · ${r.held} held · ${r.refused} refused · ${r.failures.length} delivery failures`;
+        if (!watch || !apply) return human(output) ? line : r;
+        process.stderr.write((human(output) ? line : JSON.stringify(r)) + "\n");
+      } catch (error) {
+        if (!watch || !(error instanceof ReaderError) || error.code !== "rate_limited") throw error;
+        process.stderr.write(error.message + "\n");
+      }
+      await sleep(watch * 1000);
+    }
+  });
+
+  run(program, route.command("deliver").description("Scan Messages and deliver pending events (also part of `secondary sync`)"), async (output) => {
     const lines: string[] = [];
     const say = (line: string) => lines.push(line);
     const report = await deliverCapture(await savedTarget(process.env), say);

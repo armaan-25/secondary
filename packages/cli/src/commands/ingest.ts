@@ -2,6 +2,7 @@ import { LocalEventSchema } from "@secondary/knowledge";
 import type { Command } from "commander";
 import { z } from "zod";
 import { privateWriter } from "../capture/import";
+import { pullPersonal } from "../capture/personal";
 import { intake } from "../capture/scan";
 import { openCapture } from "../capture/state";
 import { savedTarget } from "../space-config";
@@ -50,4 +51,17 @@ export function registerSpaceIngest(space: Command): void {
         store.close();
       }
     });
+
+  action(space, space.command("pull").argument("<source>", "gmail, slack, or messages")
+    .description("Preview a private, links-only import of available history from your account")
+    .requiredOption("--private <space>", "dedicated private space, created on first use by an owner")
+    .option("--account <id>", "Gmail address or Slack workspace:user ID. Optional with --from-now")
+    .option("--channel <id>", "one joined Slack channel")
+    .option("--chat <id>", "one incoming Messages chat, from space route chats")
+    .option("--all", "all incoming Messages chats, or all joined Slack channels with --from-now")
+    .option("--from-now", "Gmail or Slack links since the first applied run of this selection")
+    .option("--domain <host>", "save links only from this host and its subdomains")
+    .option("--watch <seconds>", "with --apply, repeat in the foreground every 60 seconds or longer")
+    .option("--apply", "read available history and save matching links to the private space"),
+    async (source, options) => pullPersonal(await savedTarget(process.env), { ...z.record(z.string(), z.unknown()).parse(options), source }));
 }

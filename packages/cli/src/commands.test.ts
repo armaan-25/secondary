@@ -62,6 +62,23 @@ describe("registerCommands", () => {
       "sync",
       "browse",
       "mcp",
+      "trace",
+      "trace inspect",
+      "trace import",
+      "trace finish",
+      "trace watch",
+      "trace mcp",
+      "trace recall",
+      "trace resume",
+      "trace decisions",
+      "trace review",
+      "trace list",
+      "trace search",
+      "trace view",
+      "trace export",
+      "trace forget",
+      "trace key",
+      "trace sync",
       "space",
       "space route",
       "space route chats",
@@ -75,6 +92,7 @@ describe("registerCommands", () => {
       "space route withdraw",
       "space route unsend",
       "space route status",
+      "space route pull",
       "space route deliver",
       "space catchup",
       "space related",
@@ -94,6 +112,7 @@ describe("registerCommands", () => {
       "space discard",
       "space export",
       "space ingest",
+      "space pull",
       "space browser",
       "space browser-host",
       "space import-bookmarks",
@@ -145,7 +164,7 @@ describe("registerCommands", () => {
     expect(commandAt(program, "space note").options.map(option => option.flags)).toEqual(["--private"]);
     expect(commandAt(program, "space export").options.map(option => option.flags)).toEqual(["--directory <name>", "--out <file>"]);
     expect(commandAt(program, "space catchup").options.map(option => option.flags)).toEqual(["--since <number>", "--peek", "--limit <number>"]);
-    expect(commandAt(program, "sync").options.map((option) => option.flags)).toEqual(["--route <id>", "--schedule <on-or-off>", "--every <span>"]);
+    expect(commandAt(program, "sync").options.map((option) => option.flags)).toEqual(["--git <action>", "--route <id>", "--schedule <on-or-off>", "--every <span>"]);
     expect(commandAt(program, "mcp").options.map((option) => option.flags)).toEqual(["--remote [url]", "--agent <name>", "--as <agent>"]);
   });
 });
@@ -155,7 +174,7 @@ describe("help", () => {
     const program = new Command("secondary");
     registerCommands(program, "1.2.3");
     const visible = (command: Command) => program.createHelp().visibleCommands(command).map((sub) => sub.name()).filter((name) => name !== "help");
-    expect(visible(program)).toEqual(["init", "connect", "disconnect", "status", "settings", "serve", "invite", "join", "add", "search", "sync", "browse", "mcp"]);
+    expect(visible(program)).toEqual(["init", "connect", "disconnect", "status", "settings", "serve", "invite", "join", "add", "search", "sync", "browse", "mcp", "trace"]);
     expect(program.commands.map((command) => command.name())).toEqual(expect.arrayContaining(["space", "doctor", "version", "completion"]));
     for (const command of program.commands.filter((c) => visible(program).includes(c.name()))) expect(command.description(), command.name()).not.toBe("");
     expect(commandPaths(program)).not.toContain("library");
@@ -171,7 +190,7 @@ describe("help", () => {
 });
 
 describe("completionScript", () => {
-  const commands = "init connect disconnect status settings serve invite join add search context log sync browse mcp";
+  const commands = "init connect disconnect status settings serve invite join add search context log sync browse mcp trace";
 
   it("returns fish completions", () => {
     expect(completionScript("fish")).toBe(

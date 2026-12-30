@@ -15,7 +15,7 @@ import { localTime } from "./routes";
 import { action } from "./shared";
 import { human, run, spaceFor } from "./spaces";
 
-const topLevelCommands = "init connect disconnect status settings serve invite join add search context log sync browse mcp";
+const topLevelCommands = "init connect disconnect status settings serve invite join add search context log sync browse mcp trace";
 
 function describeRule(rule: ToolRule) {
   return `${rule.from}  →  ${rule.space}  ·  ${rule.save}  ·  ${rule.domain ?? "all public domains"}  ·  ${rule.readers} reader${rule.readers === 1 ? "" : "s"}\n  ${rule.tool}  ·  ${clean(rule.server)}`;

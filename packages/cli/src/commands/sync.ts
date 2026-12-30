@@ -7,6 +7,7 @@ import { deliverCapture } from "../deliver";
 import { syncCopy } from "../folder-sync";
 import { type SpaceTarget, spaceRequest } from "../space-client";
 import { openCapture } from "../capture/state";
+import { project, transfer } from "../browse/git";
 import { RouteIdSchema } from "@secondary/knowledge";
 import { readSpaceConfig, savedTarget, writeSpaceConfig } from "../space-config";
 import { jobFile, jobPlist, loginJob } from "./login";
@@ -99,10 +100,15 @@ export function registerSyncCommand(program: Command): void {
     program
       .command("sync")
       .description("Deliver selected conversations and refresh project folder copies")
+      .option("--git <action>", "fetch, pull (fast-forward only) or push the current branch instead of syncing spaces")
       .option("--route <id>", "run only this route now, or change when it runs during sync")
       .option("--schedule <on-or-off>", "run sync on a timer in the background (on), or stop (off)")
       .option("--every <span>", "with --schedule on, how often: 30m, 1h, 6h", "1h"),
     async (options) => {
+      if (options && typeof options === "object" && "git" in options) {
+        const choice = z.object({ git: z.enum(["fetch", "pull", "push"]), every: z.literal("1h") }).strict().parse(options);
+        return transfer(project(process.cwd()), choice.git);
+      }
       const flags = SyncOptions.parse(options);
       if (flags.schedule && !flags.route) return schedule(flags.schedule, flags.every);
       const output = outputOptions(globalOptions(program));

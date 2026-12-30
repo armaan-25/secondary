@@ -74,7 +74,7 @@ export function readLedger(dir: string): LedgerLine[] {
 }
 
 /** Puts one ledger line into the change, or nothing when the line is already true of the space. */
-function replay(change: Draft, line: Exclude<LedgerLine, { op: "revoke" | "use_invite" }>): void {
+function replay(change: Draft, line: Exclude<LedgerLine, { op: "revoke" | "use_invite" | "remove_trace" }>): void {
   if (line.op === "withdraw_source") {
     if (change.get("source", line.id)) withdrawSources(change, [line.id], line.by, line.at);
     return;
@@ -94,6 +94,7 @@ function replay(change: Draft, line: Exclude<LedgerLine, { op: "revoke" | "use_i
 
 /** Applies a line the database doesn't reflect yet. Something created after the snapshot was taken is simply absent. */
 function apply(store: Store, line: LedgerLine): boolean {
+  if (line.op === "remove_trace") return store.traces.remove(line.person, line.vault, line.id, true);
   if (line.op === "revoke") {
     return store.updateAccess((access) => {
       const token = access.tokens.find((t) => t.id === line.id);
@@ -117,6 +118,7 @@ function apply(store: Store, line: LedgerLine): boolean {
 export function unmet(store: Store, lines: readonly LedgerLine[]): LedgerLine[] {
   const { tokens, invites } = store.access();
   return lines.filter((line) => {
+    if (line.op === "remove_trace") return !store.traces.removed(line.person, line.vault, line.id);
     if (line.op === "revoke") return tokens.some((t) => t.id === line.id && !t.revokedAt);
     if (line.op === "use_invite") return invites.some((i) => i.id === line.id);
     const file = store.space(line.space);

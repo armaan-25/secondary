@@ -8,6 +8,7 @@ import { sourceKind } from "../render/source-kind";
 import { justify, type Span, span, widthOf } from "../render/spans";
 import type { SharedSpace, SpaceAuthor, SpaceChange, SpaceEntry, SpaceReview, SpaceRoute, SpaceSource, SpaceTag, SpaceToken } from "./data";
 import { fileMark, logoRows } from "./file-icons";
+import { integrationLines } from "./integrations";
 import { changedBy, changeName, changeTarget, changeWhat, type Focus, type Folder, type Item, listed, needsConsent, type Project, sourceName, spaceLabel, taggedItems, tokenLabel, waiting } from "./model";
 import { authorName, authorTag, counted, fullDate, infoRow, section, SHARED_COLOR, shortDate, type Theme, WAITING_COLOR } from "./theme";
 
@@ -514,6 +515,7 @@ function folderGuide(space: SharedSpace, folder: Folder, width: number, theme: T
 
 function setupLines(shown: Extract<Focus, { kind: "setting" }>, me: string, width: number, theme: Theme, full: boolean, height: number): Lines {
   const { space, server, page, project } = shown;
+  if (page === "integrations") return integrationLines(shown.integration ?? {}, width, height, full, theme);
   const access = space.browse;
   const text = (value: string, tone?: Paint) => words(value, width, Infinity, tone);
   const command = (value: string) => text("secondary " + value, theme.accent);

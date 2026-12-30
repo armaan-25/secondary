@@ -9,12 +9,13 @@ import type { createInvite } from "../space-client";
 import type { Contribution, Report, ReportOptions } from "../collaboration";
 import { typedText } from "../add";
 import { domain } from "../render/cards";
+import { type Integration, providers, slackAccess } from "./integrations";
 import { KINDS, type Kind, type NewSource, type SharedSpace, type SpaceAuthor, type SpaceChange, type SpaceEntry, type SpaceReview, type SpaceRoute, type SpaceSource, type SpaceTag, type SpaceToken, type WriteBody } from "./data";
 
 /** Settings keeps the original space-wide tools even when its content spans several projects. */
 export const FOLDERS = ["sources", "tags", "trash", "log", "routes", "entries", "review"] as const;
 export type Folder = (typeof FOLDERS)[number];
-export type Setting = "team" | "connect" | "server";
+export type Setting = "team" | "connect" | "integrations" | "server";
 export type Server = { address: string; local: boolean; serving: boolean; alternatives?: string[]; directory?: string };
 
 export type Directory = {
@@ -38,6 +39,7 @@ export type Cursor =
   | { at: "space"; space: number }
   | { at: "team"; space: number }
   | { at: "connect"; space: number }
+  | { at: "integrations"; space: number }
   | { at: "server"; space: number }
   | { at: "folder"; space: number; folder: Folder }
   | { at: "item"; space: number; folder: Folder; index: number; shortcut?: boolean; collection?: string }
@@ -100,6 +102,7 @@ export interface State {
   invite?: Awaited<ReturnType<typeof createInvite>> & { name: string; space: string; manual?: string };
   hosting?: Hosting;
   client?: HookClient;
+  integration?: Integration;
   help: boolean;
   more?: boolean;
   assigningTag?: string;
@@ -139,6 +142,7 @@ export type Effect =
   | { type: "renameSpace"; space: string; title: string }
   | { type: "invite"; space: string; name: string }
   | { type: "copyInvite"; command: "install" | "join" }
+  | { type: "setupIntegration"; action: "open" | "existing" | "copy" }
   | { type: "consent"; space: string; route: string; version: number }
   | { type: "stopRoute"; space: string; route: string }
   | { type: "withdrawRoute"; space: string; route: string }
@@ -381,7 +385,7 @@ export function treeRows(state: State): TreeRow[] {
     }
   });
   // Global tools keep the selected space for project defaults and the return path.
-  if (rows.some(row => row.at === "team")) rows.push({ at: "connect", space: open }, { at: "server", space: open });
+  if (rows.some(row => row.at === "team")) rows.push({ at: "connect", space: open }, { at: "integrations", space: open }, { at: "server", space: open });
   if (state.tokens && (state.more || !state.spaces.length)) rows.push({ at: "tokens" });
   return rows;
 }
@@ -404,7 +408,7 @@ export function spaceAt(state: State): SharedSpace | undefined {
 export type Focus =
   | { kind: "space"; space: SharedSpace; project: Project | null }
   | { kind: "folder"; space: SharedSpace; folder: Folder }
-  | { kind: "setting"; page: Setting; space: SharedSpace; server?: Server; client: HookClient; project: Project | null; member?: string }
+  | { kind: "setting"; page: Setting; space: SharedSpace; server?: Server; client: HookClient; project: Project | null; member?: string; integration?: Integration }
   | { kind: "item"; space: SharedSpace; folder: Folder | "directory" | "search"; item: Item }
   | { kind: "tokens"; tokens: SpaceToken[] }
   | { kind: "token"; token: SpaceToken }
@@ -429,10 +433,10 @@ export function focus(state: State): Focus {
   if (!space) return { kind: "none" };
   if (cursor.at === "space" || cursor.at === "directory") return { kind: "space", space, project: state.project?.space === space.name ? state.project : null };
   if (cursor.at === "folder") return { kind: "folder", space, folder: cursor.folder };
-  if (cursor.at === "team" || cursor.at === "connect" || cursor.at === "server") {
+  if (cursor.at === "team" || cursor.at === "connect" || cursor.at === "integrations" || cursor.at === "server") {
     const members = cursor.at === "team" ? editableMembers(space, state.me) : [];
     const member = members.length ? members[(state.memberIndex ?? 0) % members.length] : undefined;
-    return { kind: "setting", page: cursor.at, space, server: state.server, client: state.client ?? "codex", project: state.project, member };
+    return { kind: "setting", page: cursor.at, space, server: state.server, client: state.client ?? "codex", project: state.project, member, integration: state.integration };
   }
   if (cursor.at === "list" || cursor.at === "search") {
     const item = cursor.at === "list" ? state.directories[cursor.directory]?.items[cursor.index] : cursor.matches[cursor.index]?.item;
@@ -476,6 +480,7 @@ export function actions(state: State): Action[] {
     cursor.at === "connect" && "client",
     setup && "team",
     setup && "connect",
+    setup && "integrations",
     setup && "server",
     item?.kind === "source" && /^https?:\/\//i.test(item.source.url) && "open",
     item?.kind === "change" && Boolean(space && changeTarget(space, item.change)) && "follow",
@@ -575,7 +580,7 @@ function goIn(state: State): State {
     const bound = state.spaces.findIndex(s => s.name === state.project?.space);
     return { ...state, cursor: state.spaces.length ? { at: "space", space: Math.max(0, bound) } : { at: "tokens" }, filter: "" };
   }
-  if (cursor.at === "space" || cursor.at === "team" || cursor.at === "connect" || cursor.at === "server") return { ...state, look: true, lookPage: 0 };
+  if (cursor.at === "space" || cursor.at === "team" || cursor.at === "connect" || cursor.at === "integrations" || cursor.at === "server") return { ...state, look: true, lookPage: 0 };
   if (cursor.at === "folder") return { ...state, cursor: { at: "item", space: cursor.space, folder: cursor.folder, index: 0 }, filter: "" };
   if (cursor.at === "item" && cursor.folder === "tags") {
     const item = focusedItem(state);
@@ -592,7 +597,7 @@ function goOut(state: State): State {
   if (cursor.at === "space" || cursor.at === "tokens" || (cursor.at === "item" && cursor.shortcut)) {
     return { ...state, cursor: state.back ?? { at: "settings" }, back: undefined, filter: "" };
   }
-  if (cursor.at === "folder" || cursor.at === "team" || cursor.at === "connect" || cursor.at === "server") return { ...state, cursor: { at: "space", space: cursor.space }, filter: "" };
+  if (cursor.at === "folder" || cursor.at === "team" || cursor.at === "connect" || cursor.at === "integrations" || cursor.at === "server") return { ...state, cursor: { at: "space", space: cursor.space }, filter: "" };
   if (cursor.at === "item" && cursor.collection) {
     const index = state.spaces[cursor.space]!.tags.findIndex(t => t.tag === cursor.collection);
     return { ...state, cursor: { at: "item", space: cursor.space, folder: "tags", index: Math.max(0, index) }, filter: "", look: false };
@@ -790,7 +795,16 @@ function answer(state: State, ask: Ask, key: Key): Step {
 /** Quick Look: ←→ (and ↑↓) step through the folder's items, ⏎ opens a source, Space or Esc closes. */
 function lookKey(state: State, key: Key): Step {
   if (key.name === "q") return { state, effect: { type: "quit" } };
-  if (key.name === "space" || key.name === "escape" || key.name === "backspace") return stay({ ...state, look: false });
+  if (key.name === "space" || key.name === "escape" || key.name === "backspace") return stay({ ...state, look: false, status: "" });
+  if (state.cursor.at === "integrations") {
+    const { provider = "Slack", access = slackAccess[0] } = state.integration ?? {};
+    const select = (update: Integration) => stay({ ...state, integration: { ...state.integration, ...update }, status: "", lookPage: 0 });
+    const delta = ["left", "up", "h", "k"].includes(key.name) ? -1 : ["right", "down", "l", "j", "tab"].includes(key.name) ? 1 : 0;
+    if (delta) return select({ provider: providers[(providers.indexOf(provider) + delta + providers.length) % providers.length] });
+    if (key.name === "s" && provider === "Slack") return select({ access: slackAccess[(slackAccess.indexOf(access) + 1) % slackAccess.length] });
+    const action = key.name === "return" ? "open" : key.name === "c" ? "copy" : key.name === "a" && provider !== "Messages" ? "existing" : null;
+    if (action) return { state, effect: { type: "setupIntegration", action } };
+  }
   if (state.cursor.at === "team" && key.name === "i" && actions(state).includes("invite")) {
     return asking(state, { kind: "invite", space: spaceAt(state)!.name, draft: "" });
   }
@@ -851,6 +865,7 @@ export function reduce(state: State, key: Key): Step {
   if (state.hosting) return hostingKey(state, state.hosting, key);
   if (state.ask) return answer(state, state.ask, key);
   if (state.panel) return panelKey(state, state.panel, key);
+  if (state.cursor.at === "integrations" && state.look) return lookKey(state, key);
   if (state.cursor.at === "connect" && key.name === "tab" && !state.help) {
     return stay({ ...state, client: state.client === "claude-code" ? "codex" : "claude-code", lookPage: 0, status: "" });
   }
@@ -916,6 +931,7 @@ export function reduce(state: State, key: Key): Step {
   const entry = liveEntry(item);
   if ("space" in cursor && cursor.at !== "item") {
     if (key.name === "m") return stay(settle({ ...now, more: !state.more }));
+    if (key.name === "I") return stay({ ...now, cursor: { at: "integrations", space: cursor.space }, look: true, lookPage: 0 });
     const page = key.name === "t" ? "team" : key.name === "c" ? "connect" : key.name === "s" ? "server" : null;
     if (page) return stay({ ...now, cursor: { at: page, space: cursor.space } });
   }

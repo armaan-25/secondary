@@ -3,6 +3,8 @@ import { xterm256 } from "../render/glow";
 import { paint } from "../render/spans";
 import { imageSize } from "../render/terminal-images";
 import { fileMark, logoRows } from "./file-icons";
+import { setupPage, slackAccess, fullDiskAccess } from "./integrations";
+import { configuredProviders } from "../capture/native";
 import { hostingMenu, initial, type State } from "./model";
 import { sourceBadge } from "./preview";
 import { agent, garden, launch, NOW, press, tokens } from "./test-spaces";
@@ -688,6 +690,65 @@ describe("fitting the screen", () => {
 });
 
 describe("Settings and connection guides", () => {
+  it("opens the global integrations page, keeps provider selection separate from space selection and exits without starting capture", () => {
+    const state = { ...start(), integration: { mac: true, configured: configuredProviders({ SECONDARY_SLACK_USER_TOKEN: "invented-reader" }) } };
+    const row = press(state, ",", "c", "down").state;
+    expect(row.cursor).toEqual({ at: "integrations", space: 0 });
+    expect(draw(row)).toContain("Integrations");
+    const opened = press(row, "return");
+    expect(opened.effect).toBeNull();
+    expect(opened.state.look).toBe(true);
+    expect(draw(opened.state)).toContain("Token set · unverified");
+    expect(draw(opened.state)).not.toContain("invented-reader");
+    const slack = press(state, ",", "I").state;
+    expect(press(slack, "return").effect).toEqual({ type: "setupIntegration", action: "open" });
+    expect(press(slack, "a").effect).toEqual({ type: "setupIntegration", action: "existing" });
+    expect(press(slack, "c").effect).toEqual({ type: "setupIntegration", action: "copy" });
+    const gmail = press(slack, "tab").state;
+    expect(gmail.cursor).toEqual(row.cursor);
+    expect(setupPage(gmail.integration!)).toContain("apis/library/gmail.googleapis.com");
+    expect(setupPage(gmail.integration!, true)).toContain("auth/clients");
+    const messages = press(gmail, "right").state;
+    expect(setupPage(messages.integration!)).toBe(fullDiskAccess);
+    expect(press(messages, "a").effect).toBeNull();
+    expect(press(messages, "escape").state.look).toBe(false);
+    expect(press(messages, "escape", "escape").state.cursor.at).toBe("space");
+    expect(press(messages, "right").state.integration?.provider).toBe("Slack");
+    expect(press(slack, "escape", "return").effect).toBeNull();
+  });
+
+  it("requests only the selected Slack user read scopes and no bot", () => {
+    let state = press(start(), ",", "I").state;
+    const expected = [["channels", "groups"], ["channels"], ["groups"], ["im"]];
+    for (const [index, option] of slackAccess.entries()) {
+      const url = new URL(setupPage(state.integration ?? {}));
+      expect(url.origin + url.pathname).toBe("https://api.slack.com/apps");
+      expect(url.searchParams.get("new_app")).toBe("1");
+      expect(JSON.parse(url.searchParams.get("manifest_json")!)).toEqual({
+        display_information: { name: "Secondary", description: expect.any(String) },
+        oauth_config: { scopes: { user: expected[index]!.flatMap(prefix => [prefix + ":read", prefix + ":history"]) } },
+      });
+      expect(draw(state)).toContain(option);
+      state = press(state, "s").state;
+    }
+    expect(state.integration?.access).toBe(slackAccess[0]);
+  });
+
+  it("keeps the ASCII symbols and setup action on one standard screen and fits narrow terminals", () => {
+    for (const keys of [[], ["tab"], ["left"]]) {
+      const state = press(start(), ",", "I", ...keys).state;
+      const plainPage = draw(state, { width: 80, height: 24 });
+      expect(plainPage).toMatch(/###.*###.*###/);
+      expect(plainPage).toMatch(/Slack.*Gmail.*Messages/);
+      expect(plainPage).not.toContain("PgUp");
+      for (const [width, height] of [[80, 24], [55, 18], [35, 11], [17, 3]] as const) {
+        const rows = frame(state, { width, height }, screenStyle(true), NOW).replace(ESCAPES, "").split("\r\n");
+        expect(rows).toHaveLength(height);
+        expect(rows.every(row => [...row].length <= width)).toBe(true);
+      }
+    }
+  });
+
   const setup = (owner = true) => ({
     ...initial("ana", [{ ...garden, browse: { ...access(2), members: ["ana", "cy"], owner } }], tokens),
     server: { address: "http://127.0.0.1:47421", local: true, serving: true },

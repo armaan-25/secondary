@@ -30,7 +30,7 @@ function mouseAction(button: number, final: string): Extract<InputEvent, { type:
   return final === "m" ? "up" : "down";
 }
 
-export function parseInput(data: string): InputEvent[] {
+export function parseInput(data: string, editing = false): InputEvent[] {
   const events: InputEvent[] = [];
   let i = 0;
   while (i < data.length) {
@@ -50,6 +50,7 @@ export function parseInput(data: string): InputEvent[] {
     }
     const other = OTHER_CSI.exec(rest);
     if (other) {
+      if (editing && other[0] === "\x1b[3~") events.push({ type: "key", name: "delete" });
       i += other[0].length;
       continue;
     }
@@ -60,6 +61,7 @@ export function parseInput(data: string): InputEvent[] {
     else if (char === "\x7f" || char === "\b") events.push({ type: "key", name: "backspace" });
     else if (char === "\x03") events.push({ type: "key", name: "c", ctrl: true });
     else if (char === "\t") events.push({ type: "key", name: "tab" });
+    else if (editing && char >= "\x01" && char <= "\x1a") events.push({ type: "key", name: String.fromCharCode(char.charCodeAt(0) + 96), ctrl: true });
     else if (char === " ") events.push({ type: "key", name: "space", text: " " });
     else if (char >= " ") events.push({ type: "key", name: char, text: char });
   }

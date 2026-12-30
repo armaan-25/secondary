@@ -7,9 +7,10 @@ import { digest, MemoryModeSchema, PersonIdSchema } from "@secondary/knowledge";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import { AGENT_NAME, addPerson, authenticate, bearer, createInvite, createSpaceFor, editorRequired, setMemberRole, isAdmin, issueAgentToken, issueToken, join, listTokens, ownTokens, type Principal, revokeOwnToken, revokeToken } from "./access";
+import { AGENT_NAME, addPerson, authenticate, bearer, createInvite, createSpaceFor, editorRequired, setMemberRole, isAdmin, issueAgentToken, issueToken, join, listTokens, ownTokens, privateOwner, type Principal, revokeOwnToken, revokeToken } from "./access";
 import { AUTH_FAILURES, addressKey, JOIN_FAILURES, limiter, tokenKey } from "./limits";
 import { createSpaceMcp } from "./mcp";
+import { Chunk, TraceId, Vault } from "./traces";
 import { contribute, Contribution, explore, Insight } from "./collaboration";
 import { SharedEventSchema } from "@secondary/knowledge";
 import { audienceOf, consentRoute, createRoute, listRoutes, previewRoute, receiveEvents, RouteRequestSchema, stopRoute, withdrawMessage, withdrawRoute } from "./routes";
@@ -38,7 +39,7 @@ const now = clock;
 const AgentNameSchema = z.string().regex(AGENT_NAME, "An agent name is lowercase letters, digits and dashes.");
 const JoinSchema = z.object({ code: z.string().min(1).max(200), agents: z.array(AgentNameSchema).max(5).refine((names) => new Set(names).size === names.length, "Name each agent once.").default([]) });
 const InviteSchema = z.object({ person: z.object({ id: PersonIdSchema, name: z.string().trim().min(1).max(100) }), spaces: z.array(z.string()).min(1).max(100) });
-const NewTokenSchema = z.object({ agent: AgentNameSchema, spaces: z.array(z.string()).min(1).max(100).optional() });
+const NewTokenSchema = z.object({ agent: AgentNameSchema, spaces: z.array(z.string()).min(1).max(100).optional(), excludePrivate: z.boolean().optional() });
 
 /** UTF-8 takes at most 3 bytes for one UTF-16 code unit, which is what a string's length counts. */
 const UTF8 = 3;
@@ -63,6 +64,7 @@ export const BODY_CAPS = {
 
 const SPACE_PATH = "^/v1/spaces/[^/]+";
 const CAPPED: { method: string; path: RegExp; cap: keyof typeof BODY_CAPS }[] = [
+  { method: "POST", path: /^\/v1\/traces\/[^/]+\/[^/]+$/, cap: "write" },
   { method: "POST", path: new RegExp(`${SPACE_PATH}/(?:sources|private-import)$`), cap: "source" },
   { method: "POST", path: new RegExp(`${SPACE_PATH}/(?:autosave|bookmarks)$`), cap: "autosave" },
   { method: "POST", path: new RegExp(`${SPACE_PATH}/writes$`), cap: "write" },
@@ -188,6 +190,44 @@ export function createApp(
     c.set("principal", who.principal);
     await next();
   });
+  api.use("/traces/*", async (c, next) => {
+    if (c.get("principal").kind !== "person") return failed(c, fail(403, "person_only", "Private trace sync requires a person login."));
+    c.header("Cache-Control", "no-store");
+    await next();
+  });
+  const tracePath = z.object({ vault: Vault, id: TraceId });
+  const badTrace = (c: Context) => failed(c, fail(400, "invalid", "Invalid trace request."));
+  const missingTrace = (c: Context) => failed(c, fail(404, "not_found", "No such complete trace."));
+  api.get("/traces/:vault", (c) => {
+    const vault = Vault.safeParse(c.req.param("vault"));
+    const since = z.coerce.number().int().nonnegative().safeParse(c.req.query("since") ?? 0);
+    if (!vault.success || !since.success) return badTrace(c);
+    const person = c.get("principal").person;
+    return c.json({ person, changes: store.traces.changes(person, vault.data, since.data) });
+  });
+  api.post("/traces/:vault/:id", async (c) => {
+    const path = tracePath.safeParse(c.req.param());
+    if (!path.success) return badTrace(c);
+    const chunk = await body(c, Chunk);
+    if (!chunk.ok) return chunk.response;
+    const current = authenticate(store.access(), bearer(c.req.header("authorization")));
+    if (!current.ok) return failed(c, current);
+    const result = store.traces.upload(current.principal.person, path.data.vault, path.data.id, chunk.value);
+    return result ? c.json(result) : failed(c, fail(409, "trace_conflict", "Snapshot removed or chunk order changed."));
+  });
+  api.get("/traces/:vault/:id/:part", (c) => {
+    const path = tracePath.extend({ part: z.coerce.number().int().min(0).max(170) }).safeParse(c.req.param());
+    if (!path.success) return badTrace(c);
+    const { vault, id, part } = path.data;
+    const row = store.traces.read(c.get("principal").person, vault, id, part);
+    return row ? c.json(row) : missingTrace(c);
+  });
+  api.delete("/traces/:vault/:id", (c) => {
+    const path = tracePath.safeParse(c.req.param());
+    if (!path.success) return badTrace(c);
+    const { vault, id } = path.data;
+    return store.traces.remove(c.get("principal").person, vault, id) ? c.json({ removed: id }) : missingTrace(c);
+  });
   api.get("/me", (c) => {
     const p = c.get("principal");
     const aiSpaces = p.spaces.filter(name => store.hosted?.enabled(name) && store.space(name));
@@ -195,13 +235,14 @@ export function createApp(
       semantic: store.hosted?.status(aiSpaces) ?? store.semanticState,
       ...(aiSpaces.length ? { workersAiSpaces: aiSpaces } : {}),
     } : {};
-    return c.json({ kind: p.kind, person: p.person, ...(p.kind === "agent" ? { agent: p.agent } : {}), ...listedSpaces(store, p.spaces), ...index });
+    const capture = c.req.query("capture") === "1" ? { canCreatePrivate: p.kind === "person" && !!p.owner } : {};
+    return c.json({ kind: p.kind, person: p.person, ...(p.kind === "agent" ? { agent: p.agent } : {}), ...listedSpaces(store, p.spaces), ...index, ...capture });
   });
   /** Onboarding. Only an owner's person token creates spaces and invites; any person token manages its own agents' tokens; an agent's token does none of it. */
   api.post("/spaces", async (c) => {
-    const input = await body(c, z.object({ name: z.string().regex(SPACE_NAME) }));
+    const input = await body(c, z.object({ name: z.string().regex(SPACE_NAME), private: z.boolean().optional() }));
     if (!input.ok) return input.response;
-    const result = createSpaceFor(store, c.get("principal"), input.value.name);
+    const result = createSpaceFor(store, c.get("principal"), input.value.name, input.value.private);
     return result.ok ? c.json(result) : failed(c, result);
   });
   api.post("/invites", async (c) => {
@@ -366,7 +407,8 @@ export function createApp(
     const audience = audienceOf(store.access(), c.req.param("space") ?? "");
     return principal.kind === "person" && audience.length === 1 && audience[0] === principal.person;
   }
-  space.get("/private-import", (c) => c.json({ allowed: privateDestination(c) }));
+  space.get("/private-import", (c) => c.json({ allowed: privateDestination(c),
+    personal: privateOwner(store.access(), c.req.param("space") ?? "") === c.get("principal").person }));
   function destinations(who: Principal) {
     const access = store.access();
     const grant = access.tokens.find(t => t.id === who.tokenId && !t.revokedAt && t.person === who.person);

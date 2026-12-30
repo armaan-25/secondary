@@ -4,7 +4,9 @@
 // revocation, a reload, a link to open or quitting, is carried out here. After every write
 // the spaces load again, so the screen shows what the server now holds. A refusal such as stale_base
 // shows its code and message in the path bar, and nothing else changes.
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { configuredProviders } from "../capture/native";
+import { setupPage, fullDiskAccess } from "./integrations";
 import { acknowledge, exportDirectory, hiddenSources, organizeSource, post, report, visit } from "../collaboration";
 import { changeCapture, openCapture, stopLocal } from "../capture/state";
 import { boundSpace, findBinding } from "../binding";
@@ -85,7 +87,8 @@ export async function browse(login: SpaceTarget | null, signal?: AbortSignal, no
       local: localServer(login),
       serving: Boolean(signal),
     };
-    const next: State = { ...initial(first.me, first.spaces, first.tokens, first.project), server };
+    const next: State = { ...initial(first.me, first.spaces, first.tokens, first.project), server,
+      integration: { mac: process.platform === "darwin", configured: configuredProviders(process.env) } };
     if (visible.length) {
       try {
         next.seen = visit(login, first.me, visible);
@@ -215,6 +218,19 @@ export async function browse(login: SpaceTarget | null, signal?: AbortSignal, no
         return done();
       case "open":
         return openLink(effect.url);
+      case "setupIntegration": {
+        const selection = state.integration;
+        const page = setupPage(selection ?? {}, effect.action === "existing");
+        if (effect.action === "copy") return told(copyCommand(page) ? "Setup link copied." : "Clipboard unavailable.");
+        const [bin, ...args] = process.platform === "win32" ? ["rundll32.exe", "url.dll,FileProtocolHandler"] :
+          [process.platform === "darwin" ? "open" : "xdg-open"];
+        const opened = await new Promise<boolean>(resolve => {
+          execFile(bin!, [...args, page], { timeout: 8000, windowsHide: true }, error => resolve(!error));
+        });
+        if (state.integration !== selection || !state.look || state.cursor.at !== "integrations") return;
+        return told(opened ? page === fullDiskAccess ? "Opened System Settings." : "Opened setup in your browser."
+          : "Could not open setup. Press c to copy the link.");
+      }
       case "reload":
         await reload();
         return told("Reloaded.");

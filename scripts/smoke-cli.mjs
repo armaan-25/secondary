@@ -109,7 +109,7 @@ try {
   const run = (who, token, ...args) => {
     const dir = join(home, who);
     mkdirSync(dir, { recursive: true });
-    const input = args[1] === "ingest" ? args.pop() : args[1] === "login" ? token + "\n" : "";
+    const input = args[1] === "ingest" || args[1] === "finish" ? args.pop() : args[1] === "login" ? token + "\n" : "";
     const output = execFileSync(process.execPath, [cli, "--json", ...args], {
       cwd: dir, encoding: "utf8", timeout: 15000, input, stdio: ["pipe", "pipe", "pipe"],
       env: { ...env, HOME: dir, SECONDARY_MESSAGES_DIR: messages, ...(args[0] === "init" ? { PATH: dir } : {}),
@@ -192,6 +192,73 @@ try {
   setup("token", "ben", "--spaces", "personal");
   assert.throws(load, /only you can read/);
   console.log("Private imports: links, notes, sessions, repeat import, unchanged input and audience checks passed.");
+  const key = join(home, "device.key");
+  const file = join(home, "finished.jsonl");
+  const raw = JSON.stringify({ ...human, message: { role: "user", content: "mintarchive " + " ".repeat(220000) } }) + "\n";
+  writeFileSync(file, raw);
+  ana("trace", "key", key);
+  const snapshot = ana("trace", "import", file, "--project", "garden");
+  assert.equal(ana("trace", "import", file, "--project", "garden").unchanged, true);
+  rmSync(file);
+  const secondToken = setup("token", "ana", "--spaces", "garden");
+  const device = (...args) => run("second-device", secondToken.token, "trace", ...args);
+  const pull = ["sync", "--key", key, "--apply"];
+  assert.equal(ana("trace", "sync", "--key", key, "--push", snapshot.id).preview, true);
+  assert.equal(device(...pull).imported, 0);
+  assert.equal(ana("trace", ...pull, "--push", snapshot.id).total, 2);
+  assert.equal(ana("trace", ...pull, "--push", snapshot.id).requests, 1);
+  assert.equal(device(...pull).imported, 1);
+  assert.equal(device(...pull).imported, 0);
+  assert.equal(device("search", "mintarchive")[0].project, "garden");
+  assert.equal(device("view", snapshot.id, "--limit", "1").items[0].ordinal, 1);
+  const page = join(home, "dialogue.html");
+  device("export", snapshot.id, "--format", "html", "--out", page);
+  assert.match(readFileSync(page, "utf8"), /mintarchive/);
+  assert.deepEqual(ana("search", "mintarchive", "--space", "garden").sources, []);
+  assert.equal(ben("trace", ...pull).imported, 0);
+  const recovered = join(home, "restored.jsonl");
+  device("export", snapshot.id, "--format", "original", "--out", recovered);
+  assert.equal(readFileSync(recovered, "utf8"), raw);
+  assert.equal(ana("trace", ...pull, "--remove", snapshot.id).removed, snapshot.id);
+  assert.equal(device(...pull).removedFromServer, 1);
+  assert.throws(() => ana("trace", ...pull, "--push", snapshot.id), /trace_conflict/);
+  assert.equal(device("forget", snapshot.id, "--apply").removed, snapshot.id);
+  assert.deepEqual(device("search", "mintarchive"), []);
+  {
+    const inbox = join(home, "finished");
+    mkdirSync(inbox);
+    const done = join(sessions, "finished.jsonl");
+    writeFileSync(done, JSON.stringify({ ...human, message: { role: "user", content: "We decided to water the orchard early." } }));
+    const event = JSON.stringify({ hook_event_name: "SessionEnd", cwd: home, session_id: "s1", transcript_path: done });
+    const hook = ["trace", "finish", "--root", sessions, "--cwd", home, "--project", "garden", "--sync-with", inbox, "--apply", event];
+    const finished = ana(...hook);
+    assert.equal(ana(...hook).unchanged, true);
+    rmSync(done);
+    const watch = ["trace", "watch", inbox, "--key", key, "--once", "--project", "garden"];
+    assert.equal(ana(...watch).files, 0);
+    assert.equal(device(...pull).imported, 0);
+    assert.equal(ana(...watch, "--apply").uploaded, 1);
+    assert.equal(ana(...watch, "--apply").uploaded, 0);
+    assert.equal(device(...pull).imported, 1);
+    assert.equal(device("resume", "--project", "garden", "--provider", "claude-code").id, finished.id);
+    assert.equal(device("decisions", "--project", "garden")[0].status, "candidate");
+    device("review", finished.id, "1", "accepted");
+    assert.equal(ana("trace", "decisions", "--project", "garden")[0].status, "candidate");
+    assert.equal(device("recall", "orchard", "--project", "garden")[0].id, finished.id);
+    const privateRequests = [
+      { id: 1, method: "initialize", params: { protocolVersion: "2025-11-25" } }, { method: "notifications/initialized" },
+      { id: 2, method: "tools/list" },
+      { id: 3, method: "tools/call", params: { name: "resume_session", arguments: { provider: "claude-code" } } },
+    ];
+    const replies = execFileSync(process.execPath, [cli, "trace", "mcp", "--project", "garden"], {
+      cwd: home, env: { ...env, HOME: join(home, "second-device") }, timeout: 15000, encoding: "utf8",
+      input: privateRequests.map(r => JSON.stringify({ jsonrpc: "2.0", ...r })).join("\n") + "\n",
+    }).trim().split("\n").map(line => JSON.parse(line));
+    assert.equal(replies[1].result.tools.length, 3);
+    assert.equal(JSON.parse(replies[2].result.content[0].text).data.accepted[0].id, finished.id);
+    console.log("SessionEnd, automatic encrypted delivery, local review and second-device private MCP handoff passed.");
+  }
+  console.log("Private traces passed encrypted two-device sync, retry, person isolation, offline recovery and removal.");
   const chat = { guid: "papers", account: "ana", handles: ["ben"] };
   writeChatDb(messages, [chat, { guid: "private", account: "ana", handles: ["cy"] }], []);
   const flags = ["garden", "--with", "ben", "--chat", "papers", "--mode", "with-explanations"];
@@ -440,6 +507,59 @@ try {
     ana("space", "browser", extension, "--remove");
     console.log("Built CLI: browser host, import preview, two save credits and both MCP readers passed.");
   }
+  for (const [channel, account, conversation, peer, credential] of [
+    ["gmail", "ana@example.com", "abc123", "ben@example.com", "SECONDARY_GMAIL_ACCESS_TOKEN"],
+    ["slack", "T1:U1", "D1", "U2", "SECONDARY_SLACK_USER_TOKEN"],
+  ]) {
+    const mapping = ["--channel", channel, "--account", account, "--conversation", conversation, "--handle", peer + "=ben"];
+    const { id } = ana("space", "route", "create", "garden", "--with", "ben", ...mapping);
+    const pull = ["space", "route", "pull", "garden", id];
+    assert.throws(() => ana(...pull, "--apply"), /active consent/);
+    ben("space", "route", "consent", "garden", id);
+    assert.equal(ana(...pull).preview, true);
+    assert.throws(() => ana(...pull, "--apply"), new RegExp(credential));
+    ben("space", "route", "stop", "garden", id);
+    assert.throws(() => ana(...pull, "--apply"), /active consent/);
+    const wide = ["space", "pull", channel, "--account", account, ...(channel === "slack" ? ["--channel", "C1"] : [])];
+    assert.throws(() => ana(...wide, "--private", "garden", "--apply"), /cannot be converted/);
+    assert.equal(ana(...wide, "--private", "incoming").preview, true);
+    assert.throws(() => ana(...wide, "--private", "incoming", "--apply"), new RegExp(credential));
+  }
+  console.log("Built CLI: Slack and Gmail consent, preview, missing credentials and shared-space refusal passed.");
+  writeChatDb(messages, [{ guid: "group", handles: ["ben", "cy"] }], [
+    { ...row, chat: "group", rowid: 7, guid: "one", text: "private words https://example.org/incoming" },
+    { ...row, chat: "group", rowid: 8, guid: "two", from: "me", text: "https://example.org/outgoing" },
+    { ...row, chat: "group", rowid: 9, guid: "three", reaction: 1, text: "https://example.org/reaction" },
+    { ...row, chat: "private", rowid: 10, guid: "four", from: "cy", text: "https://example.org/secondchat" },
+  ]);
+  const incoming = ["space", "pull", "messages", "--private", "incoming", "--domain", "example.org"];
+  assert.equal(ana(...incoming, "--chat", "group").create, true);
+  assert.equal(ana(...incoming, "--chat", "group", "--apply").saved, 1);
+  assert.equal(ana(...incoming, "--chat", "group", "--apply").processed, 0);
+  assert.equal(ana(...incoming, "--all", "--apply").saved, 1);
+  await stop();
+  await start();
+  assert.equal(ana(...incoming, "--all", "--apply").processed, 0);
+  const collected = ana("space", "sources", "incoming").sources;
+  assert.deepEqual(collected.map(s => s.url).sort(), ["https://example.org/incoming", "https://example.org/secondchat"]);
+  assert.doesNotMatch(JSON.stringify(collected), /private words/);
+  assert.throws(() => ben("space", "sources", "incoming"));
+  assert.throws(() => agents[0]("space", "sources", "incoming"));
+  assert.throws(() => setup("token", "ben", "--spaces", "incoming"), /private capture/i);
+  const grant = body => fetch(env.SECONDARY_SPACE_URL + "/v1/tokens", {
+    method: "POST", headers: { authorization: "Bearer " + ownerToken, "content-type": "application/json" }, body: JSON.stringify(body),
+  }).then(response => response.json());
+  const general = await grant({ agent: "cy" });
+  assert.ok(general.token);
+  assert.throws(() => run("ana", general.token, "space", "sources", "incoming"));
+  const automatic = await grant({ agent: "cy", spaces: ["garden", "incoming"], excludePrivate: true });
+  assert.ok(automatic.token);
+  assert.throws(() => run("ana", automatic.token, "space", "sources", "incoming"));
+  const scoped = await grant({ agent: "cy", spaces: ["incoming"] });
+  assert.ok(scoped.token);
+  assert.equal(run("ana", scoped.token, "space", "sources", "incoming").sources.length, 2);
+  assert.throws(() => run("ana", scoped.token, ...incoming, "--all", "--apply"), /Only a person/);
+  console.log("Built CLI: private Messages capture, restart, replay, isolation and explicit agent access passed.");
 } finally {
   try { await stop(); }
   finally { rmSync(home, { recursive: true, force: true }); }

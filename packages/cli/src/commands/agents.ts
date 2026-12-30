@@ -9,12 +9,14 @@ import { human, run } from "./spaces";
 
 export function registerAgentSetup(program: Command): void {
   for (const action of ["connect", "disconnect"] as const) {
-    run(program, program.command(action)
+    const command = program.command(action)
       .description(action === "connect" ? "Preview or install MCP and prompt context" : "Preview or undo an agent connection")
       .addArgument(new Argument("<agent>", "agent client").choices(HOOK_CLIENTS))
-      .option("--apply", "make the changes shown in the preview"),
-    async (output, options, name) => {
-      const { info, message } = await setupAgent(action, z.enum(HOOK_CLIENTS).parse(name), options.apply === true);
+      .option("--apply", "make the changes shown in the preview");
+    if (action === "connect") command.option("--spaces <names...>", "grant a new token only these spaces, including private ones if named");
+    run(program, command, async (output, options, name) => {
+      const spaces = z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/)).min(1).optional().parse(options.spaces);
+      const { info, message } = await setupAgent(action, z.enum(HOOK_CLIENTS).parse(name), options.apply === true, undefined, spaces);
       return human(output) ? message : info;
     });
   }

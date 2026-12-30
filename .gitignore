@@ -9,6 +9,9 @@ coverage/
 .vitest/
 *.tgz
 .DS_Store
+*.swp
+*.swo
+*.secondary-save
 .superpowers/
 
 # Third-party code kept for reference, not shipped

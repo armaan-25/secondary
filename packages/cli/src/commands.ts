@@ -6,6 +6,7 @@ import { registerBrowseCommand } from "./commands/links";
 import { registerOnboarding } from "./commands/onboard";
 import { registerLogCommand, registerSpaceScripts, registerSpaceVerbs } from "./commands/spaces";
 import { registerSyncCommand } from "./commands/sync";
+import { registerTrace } from "./commands/trace";
 
 export const BEHIND_THE_SCENES = new Set([
   "doctor",
@@ -36,6 +37,7 @@ export function registerCommands(program: Command, version: string): void {
   registerSyncCommand(program);
   registerBrowseCommand(program);
   registerMcpCommand(program);
+  registerTrace(program);
 
   registerSpaceScripts(program);
   registerCoreCommands(program, version);

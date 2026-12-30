@@ -47,6 +47,30 @@ const padded = (value: object, bytes: number) => {
   return `${text}${" ".repeat(bytes - text.length)}`;
 };
 
+describe("private trace transfers", () => {
+  it("keeps incomplete snapshots invisible and enforces the person boundary on each chunk", async () => {
+    const s = await seeded();
+    const base = "/v1/traces/" + "a".repeat(64);
+    const path = base + "/tr_" + "b".repeat(64);
+    const chunk = { part: 0, total: 2, data: "A".repeat(48) };
+    const ben = String((await s.json("POST", "/admin/tokens", ADMIN, { person: "ben", spaces: ["garden"] })).body.token);
+    expect((await s.json("POST", path, s.agent, chunk)).status).toBe(403);
+    expect((await s.json("GET", base, s.agent)).status).toBe(403);
+    expect((await s.json("POST", path, s.ana, { ...chunk, part: 1 })).status).toBe(409);
+    expect((await s.json("POST", path, s.ana, chunk)).body).toEqual({ present: 1 });
+    expect((await s.json("GET", base, s.ana)).body.changes).toEqual([]);
+    expect((await s.json("GET", path + "/0", s.ana)).status).toBe(404);
+    expect((await s.json("POST", path, s.ana, { ...chunk, part: 1 })).body).toEqual({ present: 2 });
+    expect((await s.json("GET", base, s.ana)).body.changes).toHaveLength(1);
+    expect((await s.json("GET", base, ben)).body.changes).toEqual([]);
+    expect((await s.json("GET", path + "/0", ben)).status).toBe(404);
+    expect((await s.json("DELETE", path, ben)).status).toBe(404);
+    expect((await s.json("GET", path + "/0", s.ana)).body.data).toEqual(chunk.data);
+    await s.json("DELETE", "/admin/tokens/" + s.anaId, ADMIN);
+    expect((await s.json("GET", path + "/1", s.ana)).status).toBe(403);
+  });
+});
+
 describe("body caps", () => {
   it("bounds agent autosave and refuses a viewer even with a previously approved destination", async () => {
     const s = await seeded();
